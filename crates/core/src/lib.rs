@@ -5,6 +5,8 @@
 //! as it runs in the client. Given the same seed and the same inputs, every
 //! run produces the same world.
 
+#![allow(clippy::manual_is_multiple_of)]
+
 use std::collections::VecDeque;
 
 /// Tiles are addressed in tile units; entities use fractional tile units.
