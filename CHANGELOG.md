@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.0 - 2026-12-16
+- Visual QA fixes (issues #4-#9): render perf 273ms -> ~6.3ms/frame at
+  1280x720 (virtual-resolution render + nearest upscale, persistent tile
+  atlas cache, cached parallax sky image, integer shade LUTs).
+- Water reads as one body: surface line only on the top row, continuous
+  depth gradient, meniscus, sparse bubbles.
+- Underground: large-scale wall noise with no grid, near-black unlit
+  caves, torch radius +4 tiles with warm falloff and glow halos.
+- Trees: ellipse-cluster canopies with shaded undersides, desaturated
+  leaves, surface decor scatter (tufts, flowers, pebbles).
+- Sprites: dark outlines, boar legs/hooves/snout/ear/tail, bat wingspan
+  over 1.6 tiles, slime squash 0.75-1.15.
+- Placeable background-wall layer (Shift + right mouse), auto-filled
+  underground, saved in UNDM2 world format (UNDM1 still loads).
+- Parallax hills: vertical gradients, pine treelines on both layers,
+  far layer desaturated toward sky.
+
 ## 0.2.0 - 2026-12-16
 - Visual fidelity pass: procedural 16x16 tile textures with autotile edges,
   parallax background (sky gradient, sun/moon, stars, clouds, hills),

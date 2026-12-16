@@ -85,3 +85,50 @@ Screenshots in `docs/qa/01..06-*.png` (1280x720, 64x36 tiles at 20px).
    wall, not hills; horizon has no hard straight color edge.
 
 Also filed: render perf (above) as its own issue — it gates everything.
+
+## Run 2 — 2026-12-16 (v0.3.0, issues #4-#9 fixes)
+
+Same six scenes re-rendered (`docs/qa/01..06-*.png` refreshed).
+
+### Perf (issue #4)
+
+- Software render 1280x720: **~6.3 ms/frame** in the qa_scenes perf loop
+  (20 renders, same scene), down from ~273 ms/frame (~43x). First render
+  of a new scene/camera bucket is ~9-16ms while the tile atlas and
+  parallax sky image warm up; steady-state client frames hit both
+  caches. Target <8ms met.
+- How: virtual-resolution render (16px/tile) + nearest upscale,
+  persistent per-frame tile/wall atlas keyed by (tile, exposed-mask,
+  variant, animation bucket), cached parallax sky image keyed by
+  quantized camera/time, background skipped under opaque tiles, integer
+  shade LUTs with warm tint baked in, row-span ellipses, duplicate-row
+  upscale memcpy.
+- Sim step, 500 enemies: ~0.6 ms/step. Core tests: 13/13.
+
+### Acceptance checks
+
+- #5 water: surface line only on the top row, one continuous depth
+  gradient (alpha 0.55 -> 0.85 over 6 tiles), meniscus at solid edges,
+  bubbles <=2 per 100 cells. Scene 04 reads as one lake, no stripes.
+- #6 underground: wall noise at 24-48px scale, no grid lines, wall
+  capped at 45% foreground brightness, unlit cave floor 0.06
+  (near-black; unit test asserts center pixel < RGB(24,24,34)), torch
+  emission 18 (radius +4 tiles) with warm LUT tint + glow halo.
+- #7 trees/decor: 3-5 ellipse canopy clusters, underside shaded 0.75x,
+  leaves desaturated toward (46,110,52), grass fringe 6-10px, decor
+  scatter 18% tuft / 3% flower / 2% pebble visible in scenes 01/02/05.
+- #8 sprites: dark outlines on player + enemies, player region value
+  separation, boar legs/hooves/snout/nostril/ear/bristles/tail, bat
+  wingspan ~1.9 tiles with scalloped membrane, slime squash 0.75-1.15.
+- #9 parallax/walls: hill vertical gradients, pine treelines on both
+  layers, far layer desaturated 30% toward sky, placeable back-wall
+  layer (Shift+RMB, auto-filled underground, UNDM2 save). Scene 06
+  interior shows plank wall, not hills.
+
+### Remaining gaps (next QA run)
+
+- Canopy silhouette still tile-blocky at the edges; leaf texture noise
+  is high-frequency. HUD empty slots still oversized; no minimap/mana.
+- Subsurface dirt goes near-black within ~6 tiles at noon; consider a
+  gentler underground light decay for foreground tiles near surface.
+- Particles still subtle in stills; no ambient dust/leaves.

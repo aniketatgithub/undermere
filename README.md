@@ -26,10 +26,24 @@ cargo run --release -p undermere -- 12345   # your own seed
 | Space / W | Jump |
 | Left mouse | Dig block / attack |
 | Right mouse | Place selected block |
+| Shift + right mouse | Place background wall |
 | 1-0 | Hotbar slot |
 | F5 / F9 | Save / load world |
 
-## What is in v0.2
+## What is in v0.3
+
+- Visual QA pass: software render at 1280x720 went from ~273ms to ~6ms
+  per frame (virtual-resolution rendering, tile atlas cache, cached
+  parallax sky), so the client holds 60fps on CPU alone
+- Water as one body with a depth gradient, near-black unlit caves with
+  warm torch pools, ellipse-cluster tree canopies, surface decor
+  (grass tufts, flowers, pebbles), outlined enemy sprites with real
+  silhouettes, gradient parallax hills with pine treelines
+- Placeable background walls (Shift + right mouse) so house interiors
+  show wall, not hills; walls auto-fill underground and save with the
+  world
+
+## What was in v0.2
 
 - Full visual fidelity pass: 16x16 virtual-pixel tiles with procedural
   per-pixel textures (grass fringe, dirt clumps, stone cracks, bark grain,

@@ -17,7 +17,7 @@ fn main() {
     let mut game = Game::new(seed, 2400, 600);
     game.tick = undermere_core::DAY_LENGTH_TICKS * 3 / 8; // morning
     let mut window = Window::new(
-        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, 1-0 hotbar, F5 save, F9 load",
+        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, F5 save, F9 load",
         VIEW_W * PX,
         VIEW_H * PX,
         WindowOptions::default(),
@@ -73,7 +73,17 @@ fn main() {
             } else {
                 None
             },
-            place: if window.get_mouse_down(MouseButton::Right) {
+            place: if window.get_mouse_down(MouseButton::Right)
+                && !window.is_key_down(Key::LeftShift)
+                && !window.is_key_down(Key::RightShift)
+            {
+                Some((mouse_wx.floor() as i32, mouse_wy.floor() as i32))
+            } else {
+                None
+            },
+            place_wall: if window.get_mouse_down(MouseButton::Right)
+                && (window.is_key_down(Key::LeftShift) || window.is_key_down(Key::RightShift))
+            {
                 Some((mouse_wx.floor() as i32, mouse_wy.floor() as i32))
             } else {
                 None

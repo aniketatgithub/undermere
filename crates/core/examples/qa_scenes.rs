@@ -6,7 +6,7 @@
 //! is original procedural work.
 use std::io::Write;
 use std::time::Instant;
-use undermere_core::{render_rgb, Enemy, EnemyKind, Game, Input, Tile, DAY_LENGTH_TICKS};
+use undermere_core::{render_rgb, Enemy, EnemyKind, Game, Input, Tile, Wall, DAY_LENGTH_TICKS};
 
 const VW: usize = 64;
 const VH: usize = 36;
@@ -165,6 +165,23 @@ fn main() {
     for y in hy - 4..hy - 2 {
         g.world.set(hx + 3, y, Tile::Glass);
         g.world.set(hx + 8, y, Tile::Glass);
+    }
+    // Clear any tree/terrain inside the house footprint.
+    for y in hy - 5..hy {
+        for x in hx + 1..hx + 11 {
+            g.world.set(x, y, Tile::Air);
+        }
+    }
+    for y in hy - 4..hy - 2 {
+        g.world.set(hx + 3, y, Tile::Glass);
+        g.world.set(hx + 8, y, Tile::Glass);
+    }
+    // Back-wall layer inside the house (issue #9): interior shows wall,
+    // not parallax hills.
+    for y in hy - 5..hy {
+        for x in hx + 1..hx + 11 {
+            g.world.set_wall(x, y, Wall::Planks);
+        }
     }
     g.world.set(hx + 5, hy - 1, Tile::Torch);
     g.world.set(hx + 6, hy - 5, Tile::Torch);

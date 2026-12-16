@@ -74,9 +74,11 @@ impl Tile {
         }
     }
     pub fn light_emission(self) -> u8 {
+        // Sky light caps at 15; emitters go above it so their pool reaches
+        // ~4 tiles farther than a plain 15 would (visual QA issue #6).
         match self {
-            Tile::Torch => 14,
-            Tile::Glowcrystal => 11,
+            Tile::Torch => 18,
+            Tile::Glowcrystal => 15,
             _ => 0,
         }
     }
@@ -120,6 +122,49 @@ impl Tile {
             Tile::Bedrock => (45, 45, 52),
             Tile::Glass => (190, 225, 235),
             Tile::Brick => (165, 80, 70),
+        }
+    }
+}
+
+/// Background wall layer, rendered behind foreground tiles. Placeable
+/// (shift + place in the client); auto-filled underground by worldgen so
+/// caves read as enclosed space instead of open sky.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(u8)]
+pub enum Wall {
+    None = 0,
+    Dirt = 1,
+    Stone = 2,
+    Planks = 3,
+    Brick = 4,
+}
+impl Wall {
+    pub fn from_u8(v: u8) -> Wall {
+        match v {
+            1 => Wall::Dirt,
+            2 => Wall::Stone,
+            3 => Wall::Planks,
+            4 => Wall::Brick,
+            _ => Wall::None,
+        }
+    }
+    /// The inventory tile that places / drops this wall, if any.
+    pub fn tile(self) -> Option<Tile> {
+        match self {
+            Wall::None => None,
+            Wall::Dirt => Some(Tile::Dirt),
+            Wall::Stone => Some(Tile::Stone),
+            Wall::Planks => Some(Tile::Planks),
+            Wall::Brick => Some(Tile::Brick),
+        }
+    }
+    pub fn from_tile(t: Tile) -> Option<Wall> {
+        match t {
+            Tile::Dirt | Tile::Grass => Some(Wall::Dirt),
+            Tile::Stone => Some(Wall::Stone),
+            Tile::Planks | Tile::Wood => Some(Wall::Planks),
+            Tile::Brick => Some(Wall::Brick),
+            _ => None,
         }
     }
 }
@@ -181,6 +226,8 @@ pub struct World {
     pub width: usize,
     pub height: usize,
     pub tiles: Vec<Tile>,
+    /// Background wall per cell.
+    pub walls: Vec<Wall>,
     /// 0 = dry, 1..=8 water level.
     pub water: Vec<u8>,
     pub light: Vec<u8>,
@@ -204,6 +251,14 @@ impl World {
     pub fn set(&mut self, x: i32, y: i32, t: Tile) {
         if let Some(i) = self.idx(x, y) {
             self.tiles[i] = t;
+        }
+    }
+    pub fn get_wall(&self, x: i32, y: i32) -> Wall {
+        self.idx(x, y).map(|i| self.walls[i]).unwrap_or(Wall::None)
+    }
+    pub fn set_wall(&mut self, x: i32, y: i32, w: Wall) {
+        if let Some(i) = self.idx(x, y) {
+            self.walls[i] = w;
         }
     }
     pub fn solid_at(&self, x: i32, y: i32) -> bool {
@@ -307,17 +362,40 @@ impl World {
                     for dy in 1..=trunk {
                         tiles[(sy - dy) as usize * width + x as usize] = Tile::Wood;
                     }
-                    for dy in trunk - 1..=trunk + 2 {
-                        for dx in -2..=2i32 {
-                            // Rounded canopy silhouette.
-                            let ex = dx as f32 / 2.4;
-                            let ey = (dy - trunk) as f32 / 2.2;
-                            if ex * ex + ey * ey > 1.15 {
-                                continue;
-                            }
-                            let i = (sy - dy) as usize * width + (x + dx) as usize;
+                    // Branch stubs: single diagonal tiles into the canopy.
+                    for sgn in [-1i32, 1] {
+                        if rng.chance(0.45) {
+                            let by = trunk - 1 - rng.below(2) as i32;
+                            let i = (sy - by - 1) as usize * width + (x + sgn) as usize;
                             if tiles[i] == Tile::Air {
-                                tiles[i] = Tile::Leaves;
+                                tiles[i] = Tile::Wood;
+                            }
+                        }
+                    }
+                    // Canopy: 3-5 overlapping ellipse clusters, never a
+                    // rectangle silhouette (visual QA issue #7).
+                    let clusters = 3 + rng.below(3);
+                    for _ in 0..clusters {
+                        let ccx = rng.below(5) as i32 - 2;
+                        let ccy = trunk + rng.below(4) as i32 - 1;
+                        let rx = 1.4 + rng.f32() * 1.3;
+                        let ry = 1.1 + rng.f32() * 1.1;
+                        for dy in ccy - 3..=ccy + 3 {
+                            for dx in ccx - 3..=ccx + 3 {
+                                let ex = (dx - ccx) as f32 / rx;
+                                let ey = (dy - ccy) as f32 / ry;
+                                if ex * ex + ey * ey > 1.0 {
+                                    continue;
+                                }
+                                let tx = x + dx;
+                                let ty = sy - dy;
+                                if tx < 1 || ty < 1 || tx as usize >= width - 1 {
+                                    continue;
+                                }
+                                let i = ty as usize * width + tx as usize;
+                                if tiles[i] == Tile::Air {
+                                    tiles[i] = Tile::Leaves;
+                                }
                             }
                         }
                     }
@@ -326,10 +404,21 @@ impl World {
             }
             x += 1 + rng.below(3) as i32;
         }
+        // Background walls underground: dirt near the surface, stone deep.
+        let mut walls = vec![Wall::None; width * height];
+        for x in 0..width {
+            for y in 0..height {
+                let depth = y as i32 - surface[x];
+                if depth > 2 {
+                    walls[y * width + x] = if depth < 26 { Wall::Dirt } else { Wall::Stone };
+                }
+            }
+        }
         let mut w = World {
             width,
             height,
             tiles,
+            walls,
             water,
             light: vec![0; width * height],
             seed,
@@ -431,24 +520,26 @@ impl World {
     }
 
     pub fn save(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(32 + self.tiles.len() * 2);
-        out.extend_from_slice(b"UNDM1");
+        let mut out = Vec::with_capacity(32 + self.tiles.len() * 3);
+        out.extend_from_slice(b"UNDM2");
         out.extend_from_slice(&self.seed.to_le_bytes());
         out.extend_from_slice(&(self.width as u32).to_le_bytes());
         out.extend_from_slice(&(self.height as u32).to_le_bytes());
         out.extend(self.tiles.iter().map(|t| *t as u8));
         out.extend_from_slice(&self.water);
+        out.extend(self.walls.iter().map(|w| *w as u8));
         out
     }
     pub fn load(bytes: &[u8]) -> Option<World> {
-        if bytes.len() < 21 || &bytes[0..5] != b"UNDM1" {
+        if bytes.len() < 21 || (&bytes[0..5] != b"UNDM1" && &bytes[0..5] != b"UNDM2") {
             return None;
         }
+        let v2 = &bytes[0..5] == b"UNDM2";
         let seed = u64::from_le_bytes(bytes[5..13].try_into().ok()?);
         let width = u32::from_le_bytes(bytes[13..17].try_into().ok()?) as usize;
         let height = u32::from_le_bytes(bytes[17..21].try_into().ok()?) as usize;
         let n = width.checked_mul(height)?;
-        if bytes.len() < 21 + n * 2 {
+        if bytes.len() < 21 + n * if v2 { 3 } else { 2 } {
             return None;
         }
         let tiles: Vec<Tile> = bytes[21..21 + n]
@@ -456,6 +547,14 @@ impl World {
             .map(|b| Tile::from_u8(*b))
             .collect();
         let water = bytes[21 + n..21 + 2 * n].to_vec();
+        let walls: Vec<Wall> = if v2 {
+            bytes[21 + 2 * n..21 + 3 * n]
+                .iter()
+                .map(|b| Wall::from_u8(*b))
+                .collect()
+        } else {
+            vec![Wall::None; n]
+        };
         let mut surface = vec![height as i32 - 1; width];
         for x in 0..width {
             for y in 0..height {
@@ -469,6 +568,7 @@ impl World {
             width,
             height,
             tiles,
+            walls,
             water,
             light: vec![0; n],
             seed,
@@ -662,6 +762,8 @@ pub struct Input {
     pub dig: Option<(i32, i32)>,
     /// Tile coordinate to place the selected block.
     pub place: Option<(i32, i32)>,
+    /// Tile coordinate to place a background wall from the selected block.
+    pub place_wall: Option<(i32, i32)>,
     /// Attack toward this world position.
     pub attack: Option<(f32, f32)>,
 }
@@ -741,7 +843,18 @@ impl Game {
         match input.dig {
             Some((tx, ty)) if self.in_reach(tx, ty) => {
                 let tile = self.world.get(tx, ty);
-                if tile != Tile::Air && tile.hardness().is_finite() {
+                if tile == Tile::Air && self.world.get_wall(tx, ty) != Wall::None {
+                    // Digging empty space knocks out the back wall.
+                    let wall = self.world.get_wall(tx, ty);
+                    self.world.set_wall(tx, ty, Wall::None);
+                    if let Some(drop_tile) = wall.tile() {
+                        self.drops.push(Drop {
+                            tile: drop_tile,
+                            body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
+                        });
+                    }
+                    self.world.recompute_light(self.sky_light());
+                } else if tile != Tile::Air && tile.hardness().is_finite() {
                     if self.dig_target != Some((tx, ty)) {
                         self.dig_target = Some((tx, ty));
                         self.dig_progress = 0.0;
@@ -780,6 +893,18 @@ impl Game {
                 if let Some(tile) = self.inventory.take_selected() {
                     self.world.set(tx, ty, tile);
                     self.world.recompute_light(self.sky_light());
+                }
+            }
+        }
+        // Placing a background wall (selected block must map to a wall).
+        if let Some((tx, ty)) = input.place_wall {
+            if self.in_reach(tx, ty) && self.world.get_wall(tx, ty) == Wall::None {
+                if let Some((tile, _)) = self.inventory.slots[self.inventory.selected] {
+                    if let Some(wall) = Wall::from_tile(tile) {
+                        if self.inventory.take_selected().is_some() {
+                            self.world.set_wall(tx, ty, wall);
+                        }
+                    }
                 }
             }
         }
@@ -981,13 +1106,6 @@ fn shade(c: Rgb, f: f32) -> Rgb {
         (c.2 as f32 * f).min(255.0) as u8,
     )
 }
-fn tint(c: Rgb, r: f32, g: f32, b: f32) -> Rgb {
-    (
-        (c.0 as f32 * r).min(255.0) as u8,
-        (c.1 as f32 * g).min(255.0) as u8,
-        (c.2 as f32 * b).min(255.0) as u8,
-    )
-}
 
 struct Canvas {
     buf: Vec<u8>,
@@ -997,6 +1115,7 @@ struct Canvas {
     s: f32,
 }
 impl Canvas {
+    #[inline]
     fn put(&mut self, x: i32, y: i32, c: Rgb) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
             return;
@@ -1006,6 +1125,7 @@ impl Canvas {
         self.buf[o + 1] = c.1;
         self.buf[o + 2] = c.2;
     }
+    #[inline]
     fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
         if x < 0 || y < 0 || x >= self.w || y >= self.h {
             return;
@@ -1023,9 +1143,13 @@ impl Canvas {
         let y0 = (vy * self.s).round() as i32;
         let x1 = ((vx + vw) * self.s).round() as i32;
         let y1 = ((vy + vh) * self.s).round() as i32;
-        for y in y0..y1.max(y0 + 1) {
-            for x in x0..x1.max(x0 + 1) {
-                self.put(x, y, c);
+        let (x0, x1) = (x0.clamp(0, self.w), x1.max(x0 + 1).clamp(0, self.w));
+        for y in y0.clamp(0, self.h)..y1.max(y0 + 1).clamp(0, self.h) {
+            let row = (y * self.w) as usize * 3;
+            for px in self.buf[row + x0 as usize * 3..row + x1 as usize * 3].chunks_exact_mut(3) {
+                px[0] = c.0;
+                px[1] = c.1;
+                px[2] = c.2;
             }
         }
     }
@@ -1034,31 +1158,45 @@ impl Canvas {
         let y0 = (vy * self.s).round() as i32;
         let x1 = ((vx + vw) * self.s).round() as i32;
         let y1 = ((vy + vh) * self.s).round() as i32;
-        for y in y0..y1.max(y0 + 1) {
-            for x in x0..x1.max(x0 + 1) {
-                self.blend(x, y, c, a);
+        let (x0, x1) = (x0.clamp(0, self.w), x1.max(x0 + 1).clamp(0, self.w));
+        let ai = (a.clamp(0.0, 1.0) * 255.0) as i32;
+        for y in y0.clamp(0, self.h)..y1.max(y0 + 1).clamp(0, self.h) {
+            let row = (y * self.w) as usize * 3;
+            for px in self.buf[row + x0 as usize * 3..row + x1 as usize * 3].chunks_exact_mut(3) {
+                px[0] = (px[0] as i32 + (c.0 as i32 - px[0] as i32) * ai / 255) as u8;
+                px[1] = (px[1] as i32 + (c.1 as i32 - px[1] as i32) * ai / 255) as u8;
+                px[2] = (px[2] as i32 + (c.2 as i32 - px[2] as i32) * ai / 255) as u8;
             }
         }
     }
     /// Filled ellipse in virtual pixels, with optional dark outline.
+    /// Row-span fill: one sqrt per row instead of per-pixel ellipse math.
     fn vellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Rgb, outline: Option<Rgb>) {
-        let x0 = ((cx - rx - 1.0) * self.s).floor() as i32;
-        let x1 = ((cx + rx + 1.0) * self.s).ceil() as i32;
-        let y0 = ((cy - ry - 1.0) * self.s).floor() as i32;
-        let y1 = ((cy + ry + 1.0) * self.s).ceil() as i32;
+        let y0 = (cy - ry).floor() as i32;
+        let y1 = (cy + ry).ceil() as i32;
         for y in y0..y1 {
-            for x in x0..x1 {
-                let vx = x as f32 / self.s;
-                let vy = y as f32 / self.s;
-                let d = ((vx - cx) / rx).powi(2) + ((vy - cy) / ry).powi(2);
-                if d <= 1.0 {
-                    if d > 0.82 {
-                        if let Some(o) = outline {
-                            self.put(x, y, o);
-                            continue;
-                        }
+            let dy = (y as f32 + 0.5 - cy) / ry;
+            if dy.abs() >= 1.0 {
+                continue;
+            }
+            let dx = rx * (1.0 - dy * dy).sqrt();
+            let x0 = (cx - dx).round();
+            let width = (dx * 2.0).round().max(1.0);
+            match outline {
+                None => self.vrect(x0, y as f32, width, 1.0, c),
+                Some(o) => {
+                    // Outline where normalized distance > 0.82.
+                    let inner = if dy * dy < 0.82 {
+                        rx * (0.82 - dy * dy).sqrt()
+                    } else {
+                        0.0
+                    };
+                    let ix0 = (cx - inner).round();
+                    let iwidth = (inner * 2.0).round();
+                    self.vrect(x0, y as f32, width, 1.0, o);
+                    if iwidth >= 1.0 {
+                        self.vrect(ix0, y as f32, iwidth, 1.0, c);
                     }
-                    self.put(x, y, c);
                 }
             }
         }
@@ -1136,10 +1274,10 @@ fn tile_pixel(
         Tile::Dirt => (dirt(n, clump), 1.0),
         Tile::Grass => {
             // Grass cap with hanging blades over a dirt body.
-            let blade = 5.0 + pnoise(seed ^ 0x6A55, gx, wy) * 4.0;
+            let blade = 6.0 + pnoise(seed ^ 0x6A55, gx, wy) * 4.0;
             let side_blade = (exposed[2] && u < 2) || (exposed[3] && u > 13);
             if exposed[0] && (v as f32) < blade || side_blade && v < 9 {
-                let g = mix((66, 168, 56), (128, 224, 88), n);
+                let g = mix((58, 146, 58), (104, 196, 78), n);
                 let g = if v == 0 { shade(g, 1.15) } else { g };
                 (shade(g, 0.85 + clump * 0.3), 1.0)
             } else if !exposed[0] && v < 3 {
@@ -1194,10 +1332,14 @@ fn tile_pixel(
                 ((0, 0, 0), 0.0) // holes show sky/wall behind
             } else {
                 let cluster = pnoise(seed ^ 0x1EAF, gx / 4, gy / 4);
-                let mut c = mix((34, 104, 40), (86, 176, 66), cluster);
+                let mut c = mix((36, 96, 44), (74, 148, 62), cluster);
+                c = mix(c, (46, 110, 52), 0.2); // desaturate ~20%
                 c = shade(c, 0.8 + n * 0.45);
+                if exposed[1] && v >= 12 {
+                    c = shade(c, 0.75); // shaded canopy underside
+                }
                 if n > 0.94 {
-                    c = (140, 220, 100);
+                    c = (118, 196, 92);
                 }
                 (c, 1.0)
             }
@@ -1298,7 +1440,7 @@ fn tile_pixel(
     (c, a)
 }
 
-/// Bilinear light sample at fractional tile coordinates, 0..1.
+/// Bilinear light sample at fractional tile coordinates, 0..~1.2.
 fn sample_light(game: &Game, fx: f32, fy: f32) -> f32 {
     let x = fx - 0.5;
     let y = fy - 0.5;
@@ -1306,16 +1448,38 @@ fn sample_light(game: &Game, fx: f32, fy: f32) -> f32 {
     let y0 = y.floor() as i32;
     let tx = x - x0 as f32;
     let ty = y - y0 as f32;
+    let w = game.world.width as i32;
+    let h = game.world.height as i32;
     let at = |xx: i32, yy: i32| -> f32 {
-        game.world
-            .idx(xx, yy)
-            .map(|i| game.world.light[i] as f32 / 15.0)
-            .unwrap_or(1.0)
+        if xx < 0 || yy < 0 || xx >= w || yy >= h {
+            1.0
+        } else {
+            game.world.light[(yy * w + xx) as usize] as f32 / 15.0
+        }
     };
     let top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
     let bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
     top + (bot - top) * ty
 }
+
+/// Tiny FxHash-style hasher for the atlas cache (keys are small tuples;
+/// SipHash per tile per frame is measurable at 60fps).
+#[derive(Default)]
+struct FastHasher(u64);
+impl std::hash::Hasher for FastHasher {
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ *b as u64).wrapping_mul(0x517C_C1B7_2722_0A95);
+        }
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+type AtlasMap =
+    std::collections::HashMap<(u8, u8, u8, u64), usize, std::hash::BuildHasherDefault<FastHasher>>;
 
 const DIGITS: [&str; 10] = [
     "111101101101111",
@@ -1359,7 +1523,60 @@ const HEART: [&str; 6] = [
     ".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X...",
 ];
 
+/// One virtual pixel of a background-wall texture. Large-scale (24-48px)
+/// value noise with a compressed range: no grid lines, no diagonal pattern
+/// (visual QA issue #6). Original procedural patterns only.
+fn wall_pixel(wall: Wall, u: i32, v: i32, variant_x: i32, variant_y: i32, seed: u64) -> Rgb {
+    let gx = variant_x * 16 + u;
+    let gy = variant_y * 16 + v;
+    let big = fbm(seed ^ 0xAA11, gx as f32 / 36.0, gy as f32 / 36.0, 2);
+    let mid = fbm(seed ^ 0xAA22, gx as f32 / 13.0, gy as f32 / 13.0, 2);
+    let n = pnoise(seed ^ 0xAA33, gx, gy);
+    match wall {
+        Wall::None => (0, 0, 0),
+        Wall::Dirt => {
+            let c = mix((118, 92, 66), (146, 116, 84), big);
+            shade(c, 0.92 + mid * 0.14 + n * 0.04)
+        }
+        Wall::Stone => {
+            let c = mix((92, 92, 110), (122, 122, 142), big);
+            shade(c, 0.92 + mid * 0.14 + n * 0.04)
+        }
+        Wall::Planks => {
+            // Vertical boards with seams, darker than foreground planks.
+            let board = pnoise(seed ^ 0xAA44, variant_x * 2 + u / 8, variant_y);
+            let mut c = shade(
+                mix((150, 112, 70), (178, 138, 90), board),
+                0.92 + mid * 0.14,
+            );
+            if u % 8 == 7 {
+                c = shade(c, 0.68);
+            }
+            c
+        }
+        Wall::Brick => {
+            let row = v / 4;
+            let offset = if row % 2 == 0 { 0 } else { 8 };
+            if v % 4 == 3 || (u + offset).rem_euclid(8) == 7 {
+                shade((160, 150, 136), 0.92 + mid * 0.12)
+            } else {
+                shade(mix((138, 68, 58), (166, 88, 72), big), 0.92 + mid * 0.14)
+            }
+        }
+    }
+}
+
+type AtlasTile = [(Rgb, f32); 256];
+
 /// Software renderer used for the game client, headless demo frames and tests.
+///
+/// Perf design (visual QA issue #4): renders at virtual resolution
+/// (16px/tile) and nearest-upscales to the output size; tile/wall textures
+/// come from a per-frame atlas keyed by (tile, exposed-mask, variant,
+/// animation bucket) so procedural texture noise runs once per distinct
+/// tile instead of once per output pixel; parallax hill tops, pine
+/// silhouettes, sky rows and a low-res cloud grid are precomputed strips
+/// per frame, never fbm per pixel.
 pub fn render_rgb(
     game: &Game,
     cam_x: f32,
@@ -1368,19 +1585,18 @@ pub fn render_rgb(
     view_h: usize,
     px_per_tile: usize,
 ) -> Vec<u8> {
-    let out_w = (view_w * px_per_tile) as i32;
-    let out_h = (view_h * px_per_tile) as i32;
+    let vw = (view_w * 16) as i32;
+    let vh = (view_h * 16) as i32;
     let mut cv = Canvas {
-        buf: vec![0u8; (out_w * out_h * 3) as usize],
-        w: out_w,
-        h: out_h,
-        s: px_per_tile as f32 / 16.0,
+        buf: vec![0u8; (vw * vh * 3) as usize],
+        w: vw,
+        h: vh,
+        s: 1.0,
     };
     let tod = game.time_of_day(); // 0 midnight, 0.5 noon
     let sun_h = ((tod - 0.25) * std::f32::consts::TAU).sin(); // -1..1
     let day = sun_h.clamp(0.0, 1.0);
     let dusk = (1.0 - sun_h.abs()).powf(3.0) * if sun_h > -0.25 { 1.0 } else { 0.0 };
-    // Sky palettes: night, day, dusk tint.
     let sky_top = mix(
         mix((8, 12, 38), (52, 130, 225), day),
         (70, 60, 130),
@@ -1395,181 +1611,723 @@ pub fn render_rgb(
         let cx = (cam_x + view_w as f32 / 2.0).clamp(0.0, game.world.width as f32 - 1.0);
         (game.world.surface[cx as usize] as f32 - cam_y) * 16.0
     };
-    let sun_x = (tod - 0.25).rem_euclid(1.0) * (view_w as f32 * 16.0 + 160.0) - 80.0;
+    let sun_x = (tod - 0.25).rem_euclid(1.0) * (vw as f32 + 160.0) - 80.0;
     let sun_y = horizon - 40.0 - sun_h.max(-0.2) * (view_h as f32 * 9.0);
-    let moon_x = ((tod + 0.25).rem_euclid(1.0)) * (view_w as f32 * 16.0 + 160.0) - 80.0;
+    let moon_x = ((tod + 0.25).rem_euclid(1.0)) * (vw as f32 + 160.0) - 80.0;
     let moon_y = horizon - 40.0 + sun_h.min(0.2) * (view_h as f32 * 9.0);
 
-    for oy in 0..out_h {
-        for ox in 0..out_w {
-            // Virtual pixel coordinates (16 per tile).
-            let vx = ox as f32 / cv.s;
-            let vy = oy as f32 / cv.s;
-            let wxf = cam_x + vx / 16.0;
-            let wyf = cam_y + vy / 16.0;
-            let wx = wxf.floor() as i32;
-            let wy = wyf.floor() as i32;
-            let u = ((wxf - wx as f32) * 16.0).floor() as i32;
-            let v = ((wyf - wy as f32) * 16.0).floor() as i32;
+    // Per-channel integer multipliers (x256) with warm emitter tint baked
+    // in, so pixel loops are integer math, no powf/float shade per px.
+    let mut shade_lut_under = [[0u16; 3]; 256];
+    let mut shade_lut_surf = [[0u16; 3]; 256];
+    let mut wall_lut_under = [[0u16; 3]; 256];
+    let mut wall_lut_surf = [[0u16; 3]; 256];
+    for i in 0..256 {
+        let raw = i as f32 / 255.0 * 1.2;
+        let l = raw.clamp(0.0, 1.0);
+        let warm = (raw - day).clamp(0.0, 1.0);
+        let fu = 0.06 + 0.94 * l.powf(1.25);
+        let fs = 0.20 + 0.80 * l.powf(0.8);
+        let m = |f: f32| (f * 256.0).min(511.0) as u16;
+        shade_lut_under[i] = [
+            m(fu * (1.0 + warm * 0.16)),
+            m(fu * (1.0 + warm * 0.02)),
+            m(fu * (1.0 - warm * 0.14)),
+        ];
+        shade_lut_surf[i] = [m(fs), m(fs), m(fs)];
+        wall_lut_under[i] = [
+            m(fu * 0.45 * (1.0 + warm * 0.22)),
+            m(fu * 0.45 * (1.0 + warm * 0.05)),
+            m(fu * 0.45 * (1.0 - warm * 0.18)),
+        ];
+        wall_lut_surf[i] = [
+            m(fs * 0.45 * (1.0 + warm * 0.22)),
+            m(fs * 0.45 * (1.0 + warm * 0.05)),
+            m(fs * 0.45 * (1.0 - warm * 0.18)),
+        ];
+    }
+    let apply_lut = |c: Rgb, lut: [u16; 3]| -> Rgb {
+        (
+            ((c.0 as u32 * lut[0] as u32) >> 8).min(255) as u8,
+            ((c.1 as u32 * lut[1] as u32) >> 8).min(255) as u8,
+            ((c.2 as u32 * lut[2] as u32) >> 8).min(255) as u8,
+        )
+    };
+    let lut_idx = |light: f32| ((light * 212.5) as i32).clamp(0, 255) as usize;
+
+    // --- Visible tile grid + atlas ---
+    let start_tx = cam_x.floor() as i32;
+    let start_ty = cam_y.floor() as i32;
+    let off_x = ((cam_x - start_tx as f32) * 16.0).floor() as i32;
+    let off_y = ((cam_y - start_ty as f32) * 16.0).floor() as i32;
+    let cols = view_w + 1;
+    let rows = view_h + 1;
+    struct Cell {
+        tile: Tile,
+        opaque: bool,
+        depth: i32,
+        water: u8,
+        water_surface: bool,
+        water_depth: f32, // tiles of water above this cell, capped 6
+        atlas: usize,     // usize::MAX = none
+        wall_atlas: usize,
+        light: [f32; 4], // corners tl, tr, bl, br
+        exposed: [bool; 4],
+        bubble: Option<(i32, i32)>,
+        wx: i32,
+        wy: i32,
+    }
+    // Persistent atlas cache across frames (thread-local): procedural
+    // textures are generated once per (seed, tile, mask, variant, anim
+    // bucket), then every frame is table lookups. Bounded; cleared when
+    // the world seed changes.
+    thread_local! {
+        static ATLAS: std::cell::RefCell<(
+            u64,
+            Vec<AtlasTile>,
+            AtlasMap,
+        )> = std::cell::RefCell::new((0, Vec::new(), AtlasMap::default()));
+    }
+    // render_rgb is not reentrant on a thread (entities/HUD use tile_pixel
+    // directly), so holding this borrow for the frame is sound.
+    let atlas_guard = ATLAS.with(|a| unsafe { &mut *a.as_ptr() });
+    if atlas_guard.0 != game.world.seed || atlas_guard.1.len() > 8192 {
+        atlas_guard.0 = game.world.seed;
+        atlas_guard.1.clear();
+        atlas_guard.2.clear();
+    }
+    let (atlas, atlas_keys) = (&mut atlas_guard.1, &mut atlas_guard.2);
+    let mut cells: Vec<Cell> = Vec::with_capacity(cols * rows);
+    let mut glows: Vec<(f32, f32, Rgb, f32)> = Vec::new();
+    for row in 0..rows {
+        for col in 0..cols {
+            let wx = start_tx + col as i32;
+            let wy = start_ty + row as i32;
             let tile = game.world.get(wx, wy);
+            let wall = game.world.get_wall(wx, wy);
             let surf = game
                 .world
                 .surface
                 .get(wx.clamp(0, game.world.width as i32 - 1) as usize)
                 .copied()
                 .unwrap_or(0);
-            let depth = wy - surf;
-            // --- Background layer ---
-            let mut bg: Rgb;
-            if depth > 2 {
-                // Underground background wall: darker, desaturated masonry
-                // of dirt near surface, stone deeper down.
-                let gx = wx * 16 + u;
-                let gy = wy * 16 + v;
-                let n = pnoise(game.world.seed ^ 0xAA11, gx, gy);
-                let cell = pnoise(game.world.seed ^ 0xAA22, gx / 6, gy / 6);
-                bg = if depth < 26 {
-                    shade(mix((104, 82, 62), (128, 102, 76), cell), 0.85 + n * 0.25)
-                } else {
-                    shade(mix((66, 66, 86), (88, 88, 112), cell), 0.85 + n * 0.25)
-                };
-                if v == 15 {
-                    bg = shade(bg, 0.9);
-                }
+            let exposed = [
+                !game.world.get(wx, wy - 1).solid(),
+                !game.world.get(wx, wy + 1).solid(),
+                !game.world.get(wx - 1, wy).solid(),
+                !game.world.get(wx + 1, wy).solid(),
+            ];
+            let mask = exposed
+                .iter()
+                .enumerate()
+                .fold(0u8, |m, (i, e)| if *e { m | (1 << i) } else { m });
+            let variant = (hash2(game.world.seed ^ 0xA71A, wx, wy) % 16) as u8;
+            let (var_x, var_y) = ((variant % 4) as i32, (variant / 4) as i32);
+            let tick_bucket = match tile {
+                Tile::Torch => (game.tick / 4) % 16,
+                Tile::Glowcrystal => (game.tick / 8) % 10,
+                Tile::CopperOre | Tile::IronOre => (game.tick / 20) % 7,
+                _ => 0,
+            };
+            let atlas_idx = if tile == Tile::Air {
+                usize::MAX
             } else {
-                // Sky gradient + stars + sun/moon + clouds + parallax hills.
-                let t = (vy / (view_h as f32 * 16.0)).clamp(0.0, 1.0);
-                bg = mix(sky_top, sky_bot, t);
-                if day < 0.25 {
-                    let star = pnoise(
-                        0x57A2,
-                        (vx + cam_x * 2.0) as i32 / 3,
-                        (vy + cam_y) as i32 / 3,
-                    );
-                    if star > 0.997 {
-                        bg = mix(bg, (240, 244, 255), (0.25 - day) * 3.0);
-                    }
-                }
-                let d_sun = (vx - sun_x).hypot(vy - sun_y);
-                if sun_h > -0.12 && d_sun < 90.0 {
-                    let glow = (1.0 - d_sun / 90.0).powf(2.0) * 0.55;
-                    bg = mix(bg, (255, 236, 170), glow);
-                    if d_sun < 22.0 {
-                        bg = mix((255, 214, 110), (255, 244, 200), 1.0 - d_sun / 22.0);
-                    }
-                }
-                let d_moon = (vx - moon_x).hypot(vy - moon_y);
-                if sun_h < 0.12 && d_moon < 16.0 {
-                    let bite = (vx - moon_x - 7.0).hypot(vy - moon_y + 3.0);
-                    bg = if bite < 13.0 {
-                        mix(bg, (200, 210, 230), 0.25)
-                    } else {
-                        (226, 232, 244)
-                    };
-                }
-                // Clouds: two parallax layers of fbm blobs.
-                for (par, thresh, alpha, drift) in [
-                    (0.15f32, 0.62f32, 0.5f32, 0.004f32),
-                    (0.3, 0.66, 0.75, 0.008),
-                ] {
-                    let cxp = (cam_x * 16.0 * par + vx) / 90.0 + game.tick as f32 * drift;
-                    let cyp = (cam_y * 16.0 * par * 0.4 + vy) / 34.0;
-                    let cl = fbm(game.world.seed ^ 0xC10D, cxp, cyp, 3);
-                    if cl > thresh && vy < horizon - 30.0 {
-                        let a = ((cl - thresh) * 4.0).clamp(0.0, 1.0) * alpha;
-                        let cloud_c = mix(
-                            mix((40, 48, 84), (255, 255, 255), day),
-                            (255, 190, 150),
-                            dusk * 0.6,
-                        );
-                        bg = mix(bg, cloud_c, a);
-                    }
-                }
-                // Parallax hill + treeline silhouettes.
-                for (par, amp, base_off, col_day, col_night) in [
-                    (0.35f32, 90.0f32, 6.0f32, (96, 150, 120), (18, 30, 44)),
-                    (0.55, 60.0, 2.0, (62, 128, 74), (12, 24, 34)),
-                ] {
-                    let hx = cam_x * par + vx / 16.0;
-                    let hill = fbm(game.world.seed ^ 0x4111, hx * 0.045, par * 10.0, 3);
-                    let top = horizon - base_off - hill * amp;
-                    if vy > top {
-                        let mut c = mix(col_night, col_day, day);
-                        c = mix(c, (190, 110, 90), dusk * 0.35);
-                        // Treeline bumps on the near layer.
-                        if par > 0.5 {
-                            // Pine silhouettes along the near ridge.
-                            let col = (hx * 16.0) as i32;
-                            let tree = pnoise(0x72EE, col / 26, 3);
-                            if tree > 0.45 {
-                                let local = (col.rem_euclid(26) - 13).abs() as f32;
-                                let pine_top = top - 26.0 + local * 1.7;
-                                if vy > pine_top && vy < top + 4.0 {
-                                    c = shade(c, 0.78);
-                                }
-                            }
-                        }
-                        bg = c;
-                    }
-                }
-            }
-            // --- Foreground tile ---
-            let light = sample_light(game, wxf, wyf);
-            let shade_f = 0.42 + 0.58 * light.powf(0.75);
-            let mut px = bg;
-            if tile != Tile::Air {
-                let exposed = [
-                    !game.world.get(wx, wy - 1).solid(),
-                    !game.world.get(wx, wy + 1).solid(),
-                    !game.world.get(wx - 1, wy).solid(),
-                    !game.world.get(wx + 1, wy).solid(),
-                ];
-                let (tc, ta) = tile_pixel(tile, u, v, wx, wy, game.world.seed, game.tick, exposed);
-                if ta > 0.0 {
-                    // Warm underground tint, cool moonlight at night surface.
-                    let lit = if depth > 2 {
-                        tint(shade(tc, shade_f), 1.04, 0.98, 0.9)
-                    } else {
-                        shade(tc, shade_f.max(day * 0.92 + 0.18))
-                    };
-                    px = mix(bg, lit, ta);
-                } else if depth <= 2 {
-                    px = bg;
+                let key = (tile as u8, mask, variant, tick_bucket);
+                if let Some(i) = atlas_keys.get(&key) {
+                    *i
                 } else {
-                    px = shade(bg, shade_f);
+                    let mut tex: AtlasTile = [((0, 0, 0), 0.0); 256];
+                    for v in 0..16 {
+                        for u in 0..16 {
+                            tex[(v * 16 + u) as usize] = tile_pixel(
+                                tile,
+                                u,
+                                v,
+                                var_x,
+                                var_y,
+                                game.world.seed,
+                                game.tick,
+                                exposed,
+                            );
+                        }
+                    }
+                    atlas.push(tex);
+                    let i = atlas.len() - 1;
+                    atlas_keys.insert(key, i);
+                    i
                 }
-            } else if depth > 2 {
-                px = shade(bg, shade_f);
-            }
-            // Torch / crystal glow halo.
-            if tile.light_emission() > 0 {
-                px = mix(px, (255, 200, 110), 0.25);
-            }
-            // --- Water ---
+            };
+            let wall_atlas = if wall == Wall::None
+                || (tile.solid() && tile != Tile::Leaves && tile != Tile::Glass)
+            {
+                usize::MAX
+            } else {
+                let key = (100 + wall as u8, 0, variant, 0);
+                if let Some(i) = atlas_keys.get(&key) {
+                    *i
+                } else {
+                    let mut tex: AtlasTile = [((0, 0, 0), 0.0); 256];
+                    for v in 0..16 {
+                        for u in 0..16 {
+                            tex[(v * 16 + u) as usize] =
+                                (wall_pixel(wall, u, v, var_x, var_y, game.world.seed), 1.0);
+                        }
+                    }
+                    atlas.push(tex);
+                    let i = atlas.len() - 1;
+                    atlas_keys.insert(key, i);
+                    i
+                }
+            };
             let water = game
                 .world
                 .idx(wx, wy)
                 .map(|i| game.world.water[i])
                 .unwrap_or(0);
-            if water > 0 && !tile.solid() {
-                let level_px = water as f32 * 2.0;
-                let wave = ((vx * 0.35) + game.tick as f32 * 0.12).sin() * 1.2;
-                let top = 16.0 - level_px + wave;
-                if v as f32 >= top {
-                    let deep = ((v as f32 - top) / 16.0).clamp(0.0, 1.0);
-                    let wc = mix((70, 160, 235), (24, 84, 180), deep);
-                    let a = 0.5 + deep * 0.25;
-                    px = mix(px, shade(wc, shade_f.max(0.35)), a);
-                    if v as f32 - top < 1.5 {
-                        px = mix(px, (210, 240, 255), 0.75); // surface line
-                    } else if pnoise(0xB0BB, wx * 16 + u, wy * 16 + v - (game.tick / 9) as i32)
-                        > 0.995
-                    {
-                        px = mix(px, (230, 250, 255), 0.6); // bubble
+            let water_above = game
+                .world
+                .idx(wx, wy - 1)
+                .map(|i| game.world.water[i])
+                .unwrap_or(0);
+            let mut water_depth = 0.0f32;
+            if water > 0 {
+                let mut d = 1;
+                while d <= 6 {
+                    let w = game
+                        .world
+                        .idx(wx, wy - d)
+                        .map(|i| game.world.water[i])
+                        .unwrap_or(0);
+                    if w == 0 {
+                        break;
                     }
+                    water_depth += 1.0;
+                    d += 1;
                 }
             }
-            cv.put(ox, oy, px);
+            if tile.light_emission() > 0 {
+                let sx = (col as i32 * 16 - off_x + 8) as f32;
+                let sy = (row as i32 * 16 - off_y + 8) as f32;
+                if tile == Tile::Torch {
+                    glows.push((sx, sy, (255, 190, 100), 112.0));
+                } else {
+                    glows.push((sx, sy, (120, 220, 255), 72.0));
+                }
+            }
+            cells.push(Cell {
+                tile,
+                opaque: tile.solid() && tile != Tile::Leaves && tile != Tile::Glass,
+                depth: wy - surf,
+                water,
+                water_surface: water > 0 && water_above == 0,
+                water_depth,
+                atlas: atlas_idx,
+                wall_atlas,
+                light: [
+                    sample_light(game, wx as f32, wy as f32),
+                    sample_light(game, wx as f32 + 1.0, wy as f32),
+                    sample_light(game, wx as f32, wy as f32 + 1.0),
+                    sample_light(game, wx as f32 + 1.0, wy as f32 + 1.0),
+                ],
+                exposed,
+                bubble: {
+                    let bh = hash2(0xB0BB, wx, wy);
+                    if water > 0 && bh % 100 < 2 {
+                        Some((
+                            (bh / 100 % 13) as i32 + 1,
+                            ((bh / 1300) as i32 - (game.tick / 7) as i32).rem_euclid(16),
+                        ))
+                    } else {
+                        None
+                    }
+                },
+                wx,
+                wy,
+            });
+        }
+    }
+    // Parallax sky image cache (issue #4: precompute parallax strips per
+    // camera x). Keyed by quantized camera (half-tile), horizon, and a
+    // 15-tick time bucket; background pass copies segments from it.
+    type SkyKey = (u64, i32, i32, i32, i32, i32, u64);
+    thread_local! {
+        static SKY: std::cell::RefCell<(SkyKey, Vec<u8>)> =
+            const { std::cell::RefCell::new(((0, 0, 0, 0, 0, 0, 0), Vec::new())) };
+    }
+    let sky_key: SkyKey = (
+        game.world.seed,
+        vw,
+        vh,
+        (cam_x * 2.0) as i32,
+        (cam_y * 2.0) as i32,
+        horizon as i32,
+        game.tick / 15,
+    );
+    let sky_guard = SKY.with(|a| unsafe { &mut *a.as_ptr() });
+    let sky_needed = cells.iter().any(|c| c.depth <= 2);
+    let sky_img: &[u8] = if !sky_needed {
+        &[]
+    } else if sky_guard.0 == sky_key && !sky_guard.1.is_empty() {
+        &sky_guard.1
+    } else {
+        // --- Precomputed strips: sky rows, hill tops, pines, cloud grid ---
+        let sky_rows: Vec<Rgb> = (0..vh)
+            .map(|vy| mix(sky_top, sky_bot, (vy as f32 / vh as f32).clamp(0.0, 1.0)))
+            .collect();
+        // Hill layers: (parallax, amplitude, base offset, day color, night color)
+        let hill_defs = [
+            (0.35f32, 90.0f32, 6.0f32, (96, 150, 120), (18, 30, 44)),
+            (0.55, 60.0, 2.0, (62, 128, 74), (12, 24, 34)),
+        ];
+        let mut hill_top: [Vec<f32>; 2] = [vec![0.0; vw as usize], vec![0.0; vw as usize]];
+        let mut pine_top: [Vec<f32>; 2] = [
+            vec![f32::INFINITY; vw as usize],
+            vec![f32::INFINITY; vw as usize],
+        ];
+        let mut hill_col: [Rgb; 2] = [(0, 0, 0); 2];
+        for (layer, (par, amp, base_off, col_day, col_night)) in hill_defs.iter().enumerate() {
+            let mut c = mix(*col_night, *col_day, day);
+            c = mix(c, (190, 110, 90), dusk * 0.35);
+            if layer == 0 {
+                c = mix(c, sky_bot, 0.3); // far layer desaturated toward sky
+            }
+            hill_col[layer] = c;
+            let pine_h = if layer == 0 { 17.0 } else { 26.0 };
+            let pine_w = if layer == 0 { 19 } else { 26 };
+            // Strips at 2px resolution: silhouette steps are invisible at
+            // pixel-art scale and halve the fbm cost.
+            let mut vx = 0;
+            while vx < vw {
+                let hx = cam_x * par + vx as f32 / 16.0;
+                let hill = fbm(game.world.seed ^ 0x4111, hx * 0.045, par * 10.0, 3);
+                let top = horizon - base_off - hill * amp;
+                let col = (hx * 16.0) as i32;
+                let tree = pnoise(0x72EE + layer as u64 * 7, col / pine_w, 3);
+                let pine = if tree > 0.42 {
+                    let local = (col.rem_euclid(pine_w) - pine_w / 2).abs() as f32;
+                    top - pine_h + local * (pine_h / (pine_w as f32 / 2.0))
+                } else {
+                    f32::INFINITY
+                };
+                for dx in 0..2 {
+                    if vx + dx < vw {
+                        hill_top[layer][(vx + dx) as usize] = top;
+                        pine_top[layer][(vx + dx) as usize] = pine;
+                    }
+                }
+                vx += 2;
+            }
+        }
+        // Cloud alpha grid, one sample per 8 virtual px, bilinear at draw time.
+        let cloud_step = 16i32;
+        let cloud_gw = (vw / cloud_step + 2) as usize;
+        let cloud_gh = ((horizon.max(0.0) as i32) / cloud_step + 2).max(2) as usize;
+        // Both cloud layers share one color, so combine alpha into one grid.
+        let mut cloud_grid: Vec<f32> = vec![0.0; cloud_gw * cloud_gh];
+        for (par, thresh, alpha, drift) in [
+            (0.15f32, 0.62f32, 0.5f32, 0.004f32),
+            (0.3, 0.66, 0.75, 0.008),
+        ]
+        .iter()
+        {
+            for gy in 0..cloud_gh {
+                for gx in 0..cloud_gw {
+                    let vx = (gx as i32 * cloud_step) as f32;
+                    let vy = (gy as i32 * cloud_step) as f32;
+                    let cxp = (cam_x * 16.0 * par + vx) / 90.0 + game.tick as f32 * drift;
+                    let cyp = (cam_y * 16.0 * par * 0.4 + vy) / 34.0;
+                    let cl = fbm(game.world.seed ^ 0xC10D, cxp, cyp, 3);
+                    let a = ((cl - thresh) * 4.0).clamp(0.0, 1.0) * alpha;
+                    let cell = &mut cloud_grid[gy * cloud_gw + gx];
+                    *cell = 1.0 - (1.0 - *cell) * (1.0 - a);
+                }
+            }
+        }
+        let cloud_col = mix(
+            mix((40, 48, 84), (255, 255, 255), day),
+            (255, 190, 150),
+            dusk * 0.6,
+        );
+        // Cloud alpha image at 1/4 resolution (bilinear from the grid once),
+        // sampled nearest in the background pass: clouds are soft, 4px steps
+        // are invisible, and this avoids bilinear math per sky pixel.
+        let cloud_aw = (vw / 4 + 1) as usize;
+        let cloud_ah = (vh / 4 + 1) as usize;
+        let mut cloud_alpha = vec![0u8; cloud_aw * cloud_ah];
+        for ay in 0..cloud_ah {
+            let vy = (ay * 4) as f32;
+            if vy >= horizon - 30.0 {
+                break;
+            }
+            let gyf = (vy / cloud_step as f32).min((cloud_gh - 2) as f32);
+            let (gy, fy) = (gyf.floor() as usize, gyf - gyf.floor());
+            for ax in 0..cloud_aw {
+                let vx = (ax * 4) as f32;
+                let gxf = vx / cloud_step as f32;
+                let (gx, fx) = (gxf.floor() as usize, gxf - gxf.floor());
+                let a00 = cloud_grid[gy * cloud_gw + gx];
+                let a10 = cloud_grid[gy * cloud_gw + gx + 1];
+                let a01 = cloud_grid[(gy + 1) * cloud_gw + gx];
+                let a11 = cloud_grid[(gy + 1) * cloud_gw + gx + 1];
+                let a = (a00 + (a10 - a00) * fx)
+                    + ((a01 + (a11 - a01) * fx) - (a00 + (a10 - a00) * fx)) * fy;
+                cloud_alpha[ay * cloud_aw + ax] = (a * 255.0) as u8;
+            }
+        }
+        // Hill gradient colors precomputed in 16 steps + pine colors.
+        let mut hill_shades = [[(0u8, 0u8, 0u8); 16]; 2];
+        let mut pine_col = [(0u8, 0u8, 0u8); 2];
+        for layer in 0..2 {
+            for i in 0..16 {
+                hill_shades[layer][i] = shade(hill_col[layer], 1.0 - (i as f32 / 15.0) * 0.2);
+            }
+            pine_col[layer] = shade(hill_col[layer], if layer == 0 { 0.78 } else { 0.72 });
+        }
+
+        // Shade LUTs indexed by light 0..1.2. Underground floor is 0.06
+        // (near-black unlit cave, issue #6); surface keeps a moonlight floor.
+        // Generate the sky/parallax image once for this cache key.
+        let mut img = vec![0u8; (vw * vh * 3) as usize];
+        for vy in 0..vh {
+            let vyf = vy as f32;
+            let sky = sky_rows[vy as usize];
+            let cloud_row = (vy as usize / 4) * cloud_aw;
+            let sun_dy = vyf - sun_y;
+            let moon_dy = vyf - moon_y;
+            let sun_row = sun_h > -0.12 && sun_dy.abs() < 90.0;
+            let moon_row = sun_h < 0.12 && moon_dy.abs() < 16.0;
+            for vx in 0..vw {
+                let mut c = sky;
+                if sun_row {
+                    let dx = vx as f32 - sun_x;
+                    if dx.abs() < 90.0 {
+                        let d2 = dx * dx + sun_dy * sun_dy;
+                        if d2 < 8100.0 {
+                            let d = d2.sqrt();
+                            let glow = (1.0 - d / 90.0).powf(2.0) * 0.55;
+                            c = mix(c, (255, 236, 170), glow);
+                            if d < 22.0 {
+                                c = mix((255, 214, 110), (255, 244, 200), 1.0 - d / 22.0);
+                            }
+                        }
+                    }
+                }
+                if moon_row {
+                    let dx = vx as f32 - moon_x;
+                    if dx.abs() < 16.0 && dx * dx + moon_dy * moon_dy < 256.0 {
+                        let bx = dx - 7.0;
+                        let by = moon_dy + 3.0;
+                        c = if bx * bx + by * by < 169.0 {
+                            mix(c, (200, 210, 230), 0.25)
+                        } else {
+                            (226, 232, 244)
+                        };
+                    }
+                }
+                let ca = cloud_alpha[cloud_row + vx as usize / 4];
+                if ca > 2 {
+                    let a = ca as i32;
+                    c = (
+                        (c.0 as i32 + (cloud_col.0 as i32 - c.0 as i32) * a / 255) as u8,
+                        (c.1 as i32 + (cloud_col.1 as i32 - c.1 as i32) * a / 255) as u8,
+                        (c.2 as i32 + (cloud_col.2 as i32 - c.2 as i32) * a / 255) as u8,
+                    );
+                }
+                let near_top = hill_top[1][vx as usize];
+                if vyf > pine_top[1][vx as usize] && vyf < near_top + 4.0 {
+                    c = pine_col[1];
+                } else if vyf > near_top {
+                    let idx = (((vyf - near_top) / 8.0) as usize).min(15);
+                    c = hill_shades[1][idx];
+                } else {
+                    let far_top = hill_top[0][vx as usize];
+                    if vyf > pine_top[0][vx as usize] && vyf < far_top + 4.0 {
+                        c = pine_col[0];
+                    } else if vyf > far_top {
+                        let idx = (((vyf - far_top) / 8.0) as usize).min(15);
+                        c = hill_shades[0][idx];
+                    }
+                }
+                let o = (vy * vw + vx) as usize * 3;
+                img[o] = c.0;
+                img[o + 1] = c.1;
+                img[o + 2] = c.2;
+            }
+        }
+        sky_guard.0 = sky_key;
+        sky_guard.1 = img;
+        &sky_guard.1
+    };
+    // --- Background pass (skipped under opaque foreground) ---
+    for row in 0..rows {
+        for col in 0..cols {
+            let cell = &cells[row * cols + col];
+            if cell.opaque {
+                continue;
+            }
+            let base_x = col as i32 * 16 - off_x;
+            let base_y = row as i32 * 16 - off_y;
+            if cell.wall_atlas != usize::MAX {
+                // Back wall: capped at ~45% of foreground brightness at the
+                // same light, warm tint from emitter light (in the LUT).
+                let lut = if cell.depth > 2 {
+                    &wall_lut_under
+                } else {
+                    &wall_lut_surf
+                };
+                let tex = &atlas[cell.wall_atlas];
+                for v in 0..16 {
+                    let vy = base_y + v;
+                    if vy < 0 || vy >= vh {
+                        continue;
+                    }
+                    let tv = (v as f32 + 0.5) / 16.0;
+                    let l_left = cell.light[0] + (cell.light[2] - cell.light[0]) * tv;
+                    let l_right = cell.light[1] + (cell.light[3] - cell.light[1]) * tv;
+                    let l_step = (l_right - l_left) / 16.0;
+                    let mut light = l_left + l_step * 0.5;
+                    for u in 0..16 {
+                        let vx = base_x + u;
+                        if vx >= 0 && vx < vw {
+                            let c = apply_lut(tex[(v * 16 + u) as usize].0, lut[lut_idx(light)]);
+                            let o = (vy * vw + vx) as usize * 3;
+                            cv.buf[o] = c.0;
+                            cv.buf[o + 1] = c.1;
+                            cv.buf[o + 2] = c.2;
+                        }
+                        light += l_step;
+                    }
+                }
+            } else if cell.depth > 2 {
+                // Unlit cave void, near-black: solid fill.
+                for v in 0..16 {
+                    let vy = base_y + v;
+                    if vy < 0 || vy >= vh {
+                        continue;
+                    }
+                    let x0 = base_x.max(0);
+                    let x1 = (base_x + 16).min(vw);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    let row_o = (vy * vw) as usize * 3;
+                    for px in
+                        cv.buf[row_o + x0 as usize * 3..row_o + x1 as usize * 3].chunks_exact_mut(3)
+                    {
+                        px[0] = 7;
+                        px[1] = 8;
+                        px[2] = 14;
+                    }
+                }
+            } else {
+                // Sky/parallax from the cached sky image: segment copies.
+                for v in 0..16 {
+                    let vy = base_y + v;
+                    if vy < 0 || vy >= vh {
+                        continue;
+                    }
+                    let x0 = base_x.max(0);
+                    let x1 = (base_x + 16).min(vw);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    let o = (vy * vw + x0) as usize * 3;
+                    let len = (x1 - x0) as usize * 3;
+                    cv.buf[o..o + len].copy_from_slice(&sky_img[o..o + len]);
+                }
+            }
+        }
+    }
+    // Stars (night): sparse deterministic points with parallax wrap.
+    if day < 0.25 {
+        let alpha = ((0.25 - day) * 3.0).clamp(0.0, 0.85);
+        for i in 0..260 {
+            let bx = pnoise(0x57A2, i, 1) * (vw as f32 + 256.0);
+            let sx = (bx - cam_x * 3.0).rem_euclid(vw as f32 + 256.0) - 128.0;
+            let sy = pnoise(0x57A2, i, 2) * (horizon.max(60.0) * 0.85);
+            if sx >= 0.0 && sx < vw as f32 && sy >= 0.0 && sy < vh as f32 {
+                let tw = 0.6 + 0.4 * (game.tick as f32 * 0.05 + i as f32).sin();
+                cv.blend(sx as i32, sy as i32, (240, 244, 255), alpha * tw);
+            }
+        }
+    }
+
+    // --- Foreground tiles + water pass ---
+    for row in 0..rows {
+        for col in 0..cols {
+            let cell = &cells[row * cols + col];
+            if cell.atlas == usize::MAX && cell.water == 0 {
+                continue;
+            }
+            let base_x = col as i32 * 16 - off_x;
+            let base_y = row as i32 * 16 - off_y;
+            let under = cell.depth > 2;
+            for v in 0..16 {
+                let vy = base_y + v;
+                if vy < 0 || vy >= vh {
+                    continue;
+                }
+                let tv = (v as f32 + 0.5) / 16.0;
+                let l_left = cell.light[0] + (cell.light[2] - cell.light[0]) * tv;
+                let l_right = cell.light[1] + (cell.light[3] - cell.light[1]) * tv;
+                let l_step = (l_right - l_left) / 16.0;
+                let mut light = l_left + l_step * 0.5;
+                for u in 0..16 {
+                    let vx = base_x + u;
+                    if vx < 0 || vx >= vw {
+                        light += l_step;
+                        continue;
+                    }
+                    let lut = if under {
+                        &shade_lut_under
+                    } else {
+                        &shade_lut_surf
+                    };
+                    let lut_entry = lut[lut_idx(light)];
+                    let shade_f = (lut_entry[1] as f32 / 256.0).max(0.3);
+                    if cell.atlas != usize::MAX {
+                        let (tc, ta) = atlas[cell.atlas][(v * 16 + u) as usize];
+                        if ta > 0.0 {
+                            let lit = apply_lut(tc, lut_entry);
+                            if ta >= 0.99 {
+                                let o = (vy * vw + vx) as usize * 3;
+                                cv.buf[o] = lit.0;
+                                cv.buf[o + 1] = lit.1;
+                                cv.buf[o + 2] = lit.2;
+                            } else {
+                                cv.blend(vx, vy, lit, ta);
+                            }
+                        } else if cell.opaque {
+                            // Rounded-corner cutout: background was skipped,
+                            // fill with wall/void/sky approximation.
+                            let bg = if cell.wall_atlas != usize::MAX {
+                                apply_lut(
+                                    atlas[cell.wall_atlas][(v * 16 + u) as usize].0,
+                                    if under {
+                                        wall_lut_under[lut_idx(light)]
+                                    } else {
+                                        wall_lut_surf[lut_idx(light)]
+                                    },
+                                )
+                            } else if under {
+                                (7, 8, 14)
+                            } else {
+                                let o = (vy * vw + vx) as usize * 3;
+                                (sky_img[o], sky_img[o + 1], sky_img[o + 2])
+                            };
+                            cv.put(vx, vy, bg);
+                        }
+                    }
+                    // Water: one body, surface line only on the top row,
+                    // continuous depth gradient (visual QA issue #5).
+                    if cell.water > 0 && !cell.tile.solid() {
+                        let top = if cell.water_surface {
+                            let wave = ((vx as f32 * 0.35) + game.tick as f32 * 0.12).sin() * 1.2;
+                            16.0 - cell.water as f32 * 2.0 + wave
+                        } else {
+                            0.0
+                        };
+                        if v as f32 >= top {
+                            let depth_t = ((cell.water_depth + (v as f32 - top.max(0.0)) / 16.0)
+                                / 6.0)
+                                .clamp(0.0, 1.0);
+                            let wc = mix((70, 160, 235), (20, 70, 165), depth_t);
+                            let a = 0.55 + depth_t * 0.30;
+                            cv.blend(vx, vy, shade(wc, shade_f), a);
+                            if cell.water_surface && v as f32 - top < 1.5 {
+                                cv.blend(vx, vy, (210, 240, 255), 0.75);
+                            } else if (u == 0 && !cell.exposed[2]) || (u == 15 && !cell.exposed[3])
+                            {
+                                cv.blend(vx, vy, (200, 235, 255), 0.28); // meniscus
+                            } else if cell.bubble == Some((u, v)) {
+                                // Sparse bubbles: <=2 per 100 cells.
+                                cv.blend(vx, vy, (230, 250, 255), 0.65);
+                            }
+                        }
+                    }
+                    light += l_step;
+                }
+            }
+        }
+    }
+
+    // --- Surface decor scatter (issue #7): tufts, flowers, pebbles ---
+    for row in 0..rows {
+        for col in 0..cols {
+            let cell = &cells[row * cols + col];
+            if cell.tile != Tile::Grass || !cell.exposed[0] {
+                continue;
+            }
+            let r = pnoise(game.world.seed ^ 0xDEC0, cell.wx, cell.wy);
+            let base_x = (col as i32 * 16 - off_x) as f32;
+            let base_y = (row as i32 * 16 - off_y) as f32;
+            if r < 0.18 {
+                // Grass tuft: 5 blades of varying height.
+                for i in 0..5 {
+                    let bx = base_x
+                        + 2.0
+                        + i as f32 * 3.0
+                        + pnoise(0xDEC1, cell.wx * 5 + i, cell.wy) * 2.0;
+                    let h = 5.0 + pnoise(0xDEC2, cell.wx * 5 + i, cell.wy) * 5.0;
+                    let lean = (pnoise(0xDEC3, cell.wx * 5 + i, cell.wy) - 0.5) * 3.0;
+                    cv.vline(
+                        bx,
+                        base_y + 1.0,
+                        bx + lean,
+                        base_y + 1.0 - h,
+                        1.4,
+                        mix((52, 140, 58), (96, 190, 78), i as f32 / 4.0),
+                    );
+                }
+            } else if r < 0.21 {
+                // Flower: stem + original petal cross.
+                let fx = base_x + 4.0 + pnoise(0xDEC4, cell.wx, cell.wy) * 8.0;
+                let petal = [
+                    (240, 120, 160),
+                    (250, 210, 90),
+                    (170, 140, 250),
+                    (250, 250, 250),
+                ][(hash2(0xDEC5, cell.wx, cell.wy) % 4) as usize];
+                cv.vline(fx, base_y + 1.0, fx, base_y - 7.0, 1.4, (52, 140, 58));
+                for (dx, dy) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                    cv.vrect(fx + dx - 1.2, base_y - 8.0 + dy - 1.2, 2.4, 2.4, petal);
+                }
+                cv.vrect(fx - 1.0, base_y - 9.0, 2.0, 2.0, (255, 230, 120));
+            } else if r < 0.23 {
+                cv.vellipse(
+                    base_x + 8.0,
+                    base_y - 1.0,
+                    4.5,
+                    2.4,
+                    (150, 150, 158),
+                    Some((96, 96, 106)),
+                );
+            }
+        }
+    }
+
+    // --- Warm/cool glow halos around emitters (cap for perf) ---
+    glows.sort_by(|a, b| {
+        let da = (a.0 - vw as f32 / 2.0).powi(2) + (a.1 - vh as f32 / 2.0).powi(2);
+        let db = (b.0 - vw as f32 / 2.0).powi(2) + (b.1 - vh as f32 / 2.0).powi(2);
+        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    for (gx, gy, color, radius) in glows.iter().take(24) {
+        let r = *radius as i32;
+        let mut dy = -r;
+        while dy <= r {
+            let mut dx = -r;
+            while dx <= r {
+                let d = ((dx * dx + dy * dy) as f32).sqrt() / radius;
+                if d < 1.0 {
+                    let a = (1.0 - d).powf(2.0) * 0.16;
+                    if a > 0.01 {
+                        cv.vblend(gx + dx as f32, gy + dy as f32, 3.0, 3.0, *color, a);
+                    }
+                }
+                dx += 3;
+            }
+            dy += 3;
         }
     }
 
@@ -1611,15 +2369,17 @@ pub fn render_rgb(
         match e.kind {
             EnemyKind::Mireling => {
                 // Slime dome with squash-and-stretch hop.
-                let squash = if e.body.on_ground {
-                    1.0 + (e.phase * 9.0).sin() * 0.12
+                // Squash range 0.75-1.15 of resting height.
+                let height_scale = if e.body.on_ground {
+                    0.95 + (e.phase * 9.0).sin() * 0.2
                 } else {
-                    0.88
-                };
-                let rx = 8.0 * squash;
-                let ry = 6.5 / squash;
+                    1.12
+                }
+                .clamp(0.75, 1.15);
+                let rx = 8.0 / height_scale.sqrt();
+                let ry = 6.5 * height_scale;
                 let base_y = to_vy(e.body.y + e.body.h);
-                cv.vellipse(cx, base_y - ry, rx, ry, (86, 205, 110), Some((30, 110, 55)));
+                cv.vellipse(cx, base_y - ry, rx, ry, (86, 205, 110), Some((24, 72, 38)));
                 cv.vellipse(cx - 3.0, base_y - ry - 2.0, 3.0, 2.0, (170, 245, 185), None);
                 for s in [-1.0f32, 1.0] {
                     cv.vrect(
@@ -1643,13 +2403,22 @@ pub fn render_rgb(
                 let wing_y = cy - 2.0 - flap * 5.0;
                 for s in [-1.0f32, 1.0] {
                     // Wing: stepped membrane.
-                    for i in 0..9 {
+                    for i in 0..13 {
                         let wxp = cx + s * (3.0 + i as f32);
-                        let wyp = cy - 1.0 + (wing_y - cy) * (i as f32 / 9.0);
-                        cv.vrect(wxp, wyp, 1.6, 4.5 - i as f32 * 0.32, (122, 92, 178));
+                        let wyp = cy - 1.0 + (wing_y - cy) * (i as f32 / 13.0);
+                        // Scalloped membrane with dark leading edge.
+                        let scallop = if i % 4 == 3 { 1.6 } else { 0.0 };
+                        cv.vrect(wxp, wyp, 1.6, 1.4, (62, 44, 96));
+                        cv.vrect(
+                            wxp,
+                            wyp + 1.2,
+                            1.6,
+                            (5.5 - i as f32 * 0.3 - scallop).max(1.2),
+                            (122, 92, 178),
+                        );
                     }
                 }
-                cv.vellipse(cx, cy, 5.0, 4.2, (150, 116, 214), Some((70, 50, 110)));
+                cv.vellipse(cx, cy, 5.0, 4.2, (150, 116, 214), Some((52, 36, 82)));
                 for s in [-1.0f32, 1.0] {
                     cv.vrect(cx + s * 3.0 - 0.8, cy - 7.0, 1.8, 3.4, (150, 116, 214)); // ears
                     cv.vrect(
@@ -1677,8 +2446,19 @@ pub fn render_rgb(
                         (-trot).abs()
                     };
                     cv.vrect(cx + lx, base_y - 5.0 - lift, 2.6, 5.0, (104, 66, 44));
+                    cv.vrect(cx + lx - 0.3, base_y - 1.6 - lift, 3.2, 1.6, (52, 36, 30));
+                    // hoof
                 }
-                cv.vellipse(cx, cy - 1.0, 11.0, 6.5, (146, 92, 60), Some((84, 50, 32)));
+                // Curled tail.
+                cv.vline(
+                    cx - dir * 11.0,
+                    cy - 3.0,
+                    cx - dir * 14.0,
+                    cy - 6.5,
+                    1.6,
+                    (104, 66, 44),
+                );
+                cv.vellipse(cx, cy - 1.0, 11.0, 6.5, (146, 92, 60), Some((62, 38, 24)));
                 // Bristle ridge.
                 for i in 0..10 {
                     let bx = cx - 9.0 + i as f32 * 1.9;
@@ -1687,8 +2467,19 @@ pub fn render_rgb(
                 }
                 // Head, snout, tusk, eye.
                 let hx = cx + dir * 10.0;
-                cv.vellipse(hx, cy, 5.0, 4.6, (158, 102, 68), Some((84, 50, 32)));
-                cv.vellipse(hx + dir * 4.0, cy + 1.4, 2.6, 2.2, (196, 140, 120), None);
+                cv.vellipse(hx, cy, 5.0, 4.6, (158, 102, 68), Some((62, 38, 24)));
+                // Ear.
+                cv.vrect(hx - dir * 2.0 - 1.2, cy - 7.6, 2.6, 3.6, (120, 74, 48));
+                cv.vrect(hx - dir * 2.0 - 0.6, cy - 7.0, 1.4, 2.4, (196, 140, 120));
+                cv.vellipse(
+                    hx + dir * 4.0,
+                    cy + 1.4,
+                    2.6,
+                    2.2,
+                    (196, 140, 120),
+                    Some((120, 80, 66)),
+                );
+                cv.vrect(hx + dir * 5.2 - 0.7, cy + 0.8, 1.4, 1.4, (90, 56, 48)); // nostril
                 cv.vline(
                     hx + dir * 3.0,
                     cy + 3.4,
@@ -1727,8 +2518,8 @@ pub fn render_rgb(
         let bob = if moving { walk.abs() * -1.2 } else { 0.0 };
         let skin = (242, 196, 156);
         let hair = (74, 48, 30);
-        let shirt = (52, 116, 208);
-        let pants = (54, 62, 96);
+        let shirt = (64, 140, 235);
+        let pants = (38, 44, 78);
         let shoes = (70, 48, 34);
         // Legs (walk cycle) + shoes.
         for s in [-1.0f32, 1.0] {
@@ -1738,6 +2529,13 @@ pub fn render_rgb(
             } else {
                 0.0
             };
+            cv.vrect(
+                cx + s * 2.6 - 2.4 + swing * 0.5,
+                feet - 11.6,
+                4.8,
+                10.0 - lift,
+                outline,
+            );
             cv.vrect(
                 cx + s * 2.6 - 1.8 + swing * 0.5,
                 feet - 11.0,
@@ -1889,27 +2687,49 @@ pub fn render_rgb(
             cv.vrect(x, y, 2.4, slot, border);
             cv.vrect(x + slot - 2.4, y, 2.4, slot, border);
             if let Some((tile, count)) = game.inventory.slots[i] {
-                for vv in 0..16 {
-                    for uu in 0..16 {
-                        let (tc, ta) = tile_pixel(
-                            tile,
-                            uu,
-                            vv,
-                            i as i32 * 3,
-                            7,
-                            game.world.seed,
-                            game.tick,
-                            [true, true, true, true],
-                        );
-                        if ta > 0.0 {
-                            cv.vblend(
-                                x + 8.0 + uu as f32 * 1.5,
-                                y + 6.0 + vv as f32 * 1.5,
-                                1.6,
-                                1.6,
-                                tc,
-                                ta,
+                // Icon from the tile atlas (generated once, then lookups).
+                let bucket = match tile {
+                    Tile::Torch => (game.tick / 4) % 16,
+                    Tile::Glowcrystal => (game.tick / 8) % 10,
+                    Tile::CopperOre | Tile::IronOre => (game.tick / 20) % 7,
+                    _ => 0,
+                };
+                let key = (tile as u8, 15u8, (i % 16) as u8, bucket);
+                let tex_idx = if let Some(idx) = atlas_keys.get(&key) {
+                    *idx
+                } else {
+                    let mut tex: AtlasTile = [((0, 0, 0), 0.0); 256];
+                    for vv in 0..16 {
+                        for uu in 0..16 {
+                            tex[(vv * 16 + uu) as usize] = tile_pixel(
+                                tile,
+                                uu,
+                                vv,
+                                (i % 4) as i32,
+                                (i / 4) as i32,
+                                game.world.seed,
+                                game.tick,
+                                [true, true, true, true],
                             );
+                        }
+                    }
+                    atlas.push(tex);
+                    let idx = atlas.len() - 1;
+                    atlas_keys.insert(key, idx);
+                    idx
+                };
+                for dy in 0..24 {
+                    for dx in 0..24 {
+                        let (tc, ta) =
+                            atlas[tex_idx][((dy * 16 / 24) * 16 + dx * 16 / 24) as usize];
+                        if ta > 0.0 {
+                            let px = (x + 8.0) as i32 + dx;
+                            let py = (y + 6.0) as i32 + dy;
+                            if ta >= 0.99 {
+                                cv.put(px, py, tc);
+                            } else {
+                                cv.blend(px, py, tc, ta);
+                            }
                         }
                     }
                 }
@@ -1970,7 +2790,45 @@ pub fn render_rgb(
             }
         }
     }
-    cv.buf
+
+    // --- Nearest upscale from virtual resolution to output size ---
+    if px_per_tile == 16 {
+        return cv.buf;
+    }
+    let out_w = view_w * px_per_tile;
+    let out_h = view_h * px_per_tile;
+    let mut out = vec![0u8; out_w * out_h * 3];
+    let mut prev_vy = usize::MAX;
+    for oy in 0..out_h {
+        let vy = oy * vh as usize / out_h;
+        let dst_row = oy * out_w * 3;
+        if vy == prev_vy {
+            // Duplicate output row: memcpy the previous one.
+            let (done, rest) = out.split_at_mut(dst_row);
+            rest[..out_w * 3].copy_from_slice(&done[dst_row - out_w * 3..]);
+            continue;
+        }
+        prev_vy = vy;
+        let src = &cv.buf[vy * vw as usize * 3..(vy + 1) * vw as usize * 3];
+        let dst = &mut out[dst_row..dst_row + out_w * 3];
+        if out_w * 4 == vw as usize * 5 {
+            // 16px -> 20px per tile: each 4 virtual px become 5 output px
+            // with the first duplicated (nearest mapping).
+            for (s4, d5) in src.chunks_exact(12).zip(dst.chunks_exact_mut(15)) {
+                d5[0..3].copy_from_slice(&s4[0..3]);
+                d5[3..6].copy_from_slice(&s4[0..3]);
+                d5[6..9].copy_from_slice(&s4[3..6]);
+                d5[9..12].copy_from_slice(&s4[6..9]);
+                d5[12..15].copy_from_slice(&s4[9..12]);
+            }
+        } else {
+            for (ox, d) in dst.chunks_exact_mut(3).enumerate() {
+                let vx = ox * vw as usize / out_w;
+                d.copy_from_slice(&src[vx * 3..vx * 3 + 3]);
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -2148,6 +3006,67 @@ mod tests {
         let buf = render_rgb(&g, px - 30.0, py - 18.0, 60, 36, 8);
         assert_eq!(buf.len(), 60 * 8 * 36 * 8 * 3);
         assert!(buf.iter().any(|b| *b > 0));
+    }
+
+    #[test]
+    fn back_wall_place_dig_and_save_roundtrip() {
+        let mut g = Game::new(11, 400, 200);
+        for _ in 0..120 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        // Underground is auto-walled by worldgen.
+        let (px, py) = g.player.center();
+        let deep_y = g.world.surface[px as usize] + 30;
+        assert_ne!(g.world.get_wall(px as i32, deep_y), Wall::None);
+        // Place a plank wall from the hotbar (slot 2 = planks).
+        g.inventory.selected = 2;
+        let planks = g.inventory.count(Tile::Planks);
+        let (tx, ty) = (px as i32 + 2, py as i32);
+        g.world.set(tx, ty, Tile::Air);
+        g.world.set_wall(tx, ty, Wall::None);
+        g.step(
+            Input {
+                place_wall: Some((tx, ty)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert_eq!(g.world.get_wall(tx, ty), Wall::Planks);
+        assert_eq!(g.inventory.count(Tile::Planks), planks - 1);
+        // Save/load preserves walls (UNDM2).
+        let loaded = World::load(&g.world.save()).expect("load v2");
+        assert_eq!(loaded.walls, g.world.walls);
+        // Digging empty space knocks the wall out and drops it.
+        g.step(
+            Input {
+                dig: Some((tx, ty)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert_eq!(g.world.get_wall(tx, ty), Wall::None);
+    }
+    #[test]
+    fn unlit_cave_renders_near_black() {
+        let mut g = Game::new(21, 400, 200);
+        g.tick = DAY_LENGTH_TICKS / 2;
+        // Sealed unlit chamber deep underground, no torches.
+        for y in 130..142 {
+            for x in 190..212 {
+                g.world.set(x, y, Tile::Air);
+            }
+        }
+        g.player.x = 200.0;
+        g.player.y = 138.0;
+        g.world.recompute_light(g.sky_light());
+        let buf = render_rgb(&g, 200.0 - 32.0, 138.0 - 18.0, 64, 36, 16);
+        // Center pixel is chamber wall/void far from any light source.
+        let o = ((18 * 64 * 16) + 32 * 16) * 3;
+        assert!(
+            buf[o] < 24 && buf[o + 1] < 24 && buf[o + 2] < 34,
+            "unlit cave pixel too bright: {:?}",
+            &buf[o..o + 3]
+        );
     }
     #[test]
     fn inventory_stacks_and_takes() {
