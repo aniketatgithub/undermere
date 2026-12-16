@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.5.0 - 2026-12-16
+- Truthful audit pass (see GAMEPLAY_QA.md / QA.md run 3, measured with the
+  new `audit_probe` example, prior claims re-measured not trusted).
+- Movement: jump measured 5.60 tiles (claimed ~5.8), now 5.95. Reach now
+  actually covers a straight-line 5 tiles. Trees are walk-through, not
+  walls. Swim shore-exit leap + step-up while swimming.
+- Bugs: swing timer no longer resets on target change (dirt broke in
+  1 frame), wall removal rate-limited, far-aim attacks swing, torch
+  places at feet, sand no longer deletes torches, walls cannot be placed
+  inside solid tiles, placing displaces water, contact knockback at zero
+  offset, drop magnet samples the whole path, enemy spawns need ground.
+- Water levels flat (was a permanent staircase), day cycle is 24 min
+  (15 day + 9 night, was 8), night surface sky light 1 (was 4),
+  inventory 50 slots (was 10, old saves still load).
+- Perf: regional lighting/water/sand around the player. Full-world light
+  recompute was an 11ms hitch on every dig; game step 1.26 -> 0.57ms,
+  10 dig steps 14.3 -> 1.4ms, render ~6.7ms moving camera at 1280x720.
+- Visuals: minimap (lit underground only), ambient falling leaves and
+  cave dust, smaller hotbar, non-overlapping hearts, gentler subsurface
+  darkening, ragged canopy silhouettes connected to trunks.
+- Client: real frame dt, camera-before-aim (no 1-frame aim lag), scroll
+  wheel hotbar.
 ## 0.4.0 - 2026-12-16
 - Gameplay fidelity pass (see GAMEPLAY_QA.md): 22 bugs fixed. Run 11
   tiles/s with acceleration/friction, ~5.8-tile variable jump with coyote

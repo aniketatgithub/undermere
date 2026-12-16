@@ -1,0 +1,99 @@
+# Undermere build notes
+
+Repo: https://github.com/aniketatgithub/undermere (public, v0.1.0 released 2026-12-16)
+Local: ~/workspace/games/undermere
+Name: Undermere (checked GitHub 2026-12-16: no repos with that name; original).
+Clean room: original name/art/names (mireling, cavebat, brambleboar, glowcrystal,
+deepstone), mechanics genre-inspired only, README disclaimer, no Terraria assets.
+
+## Architecture
+- crates/core (undermere-core): deterministic headless sim, zero deps.
+  Worldgen (fbm hills, cellular-ish cave tunnels + caverns, ore veins, trees,
+  lakes), tiles, AABB physics, flood-fill lighting, cellular water, enemies,
+  inventory, save/load (UNDM1 binary), software renderer render_rgb.
+- crates/game (undermere): minifb window client. macroquad was rejected:
+  its fontdue dep does not compile on the VM's Rust 1.85 toolchain.
+  Client draws via core render_rgb so game == demo == tests visually.
+- Demo GIF: crates/core/examples/demo_frames.rs scripted session -> PPM ->
+  PIL -> docs/demo.gif (245 frames, every 2nd used).
+
+## Toolchain
+- Rust at ~/workspace/.rustup + ~/workspace/.cargo, default 1.85.0
+  (stable 1.100 cargo component is broken on this VM). Export:
+  RUSTUP_HOME=~/workspace/.rustup CARGO_HOME=~/workspace/.cargo
+  PATH=~/workspace/.cargo/bin:$PATH
+- CI uses dtolnay stable; newer clippy lints may appear, allow or fix.
+
+## Run
+cargo run --release -p undermere [-- seed]
+cargo test -p undermere-core   (11 tests)
+cargo run -p undermere-core --example demo_frames -- /tmp/frames
+
+## State at v0.1.0
+World 2400x600 default. Dig/place, torches, day/night, water, 3 enemies,
+combat, drops, hotbar, save/load F5/F9. CI green (fmt, clippy -D warnings,
+core tests, client check). Starter issues #1 crafting, #2 benchmarks,
+#3 multiplayer design.
+
+## Next queue
+1. Crafting + tool tiers (issue #1), workbench, pickaxe power in dig.
+2. Benchmark harness + published numbers (issue #2): worldgen, lighting,
+   tick with 500 enemies, 10x world headline.
+3. Multiplayer v1: authoritative server crate, chunk streaming, delta sync,
+   50-bot dig GIF. Design first (issue #3).
+4. Mod API: TOML data-driven tiles/items/enemies + Rhai behaviors, example mod.
+5. Content: biomes (desert/snow/corruption-analog original), boss, armor,
+   accessories, NPCs, weather, background walls, furniture.
+6. GPU renderer (wgpu) once sim is deeper; keep software path for tests.
+7. Distribution: X dev GIFs, itch.io, awesome-rust/gamedev lists, Discord.
+
+## v0.2.0 visual fidelity pass (2026-12-16)
+Renderer rewritten in crates/core render_rgb: 16 virtual px/tile, procedural
+per-pixel tile textures (grass fringe, dirt clumps, stone cracks, bark,
+plank boards/nails, brick mortar, glass shine, ore sparkle, glowcrystal
+pulse, animated torch flame), autotile dark outlines + rounded corners +
+ragged leaves, parallax sky (gradient, sun/moon, stars, 2 cloud layers,
+2 hill layers with pine silhouettes), underground background walls,
+bilinear smooth lighting + day/night grading + warm underground tint,
+translucent water with animated surface line/bubbles, player sprite
+2 tiles tall with walk cycle + pickaxe swing + dig debris, enemy sprites
+(slime squash, bat wing flap, boar trot/tusk), torch embers, fireflies,
+hearts + hotbar HUD (counts, slot numbers) in core renderer; client
+overlay removed. View 64x36 tiles at 20px. Rounded tree canopies.
+Demo GIF 640x366 5.7MB + docs/screenshot.png in README. CI green,
+11 tests, clippy clean. Remaining gap vs reference: hand-authored sprite
+detail (ours procedural), background wall variety/biomes, furniture/NPCs,
+waterfall/lava, armor/accessory visuals, minimap.
+
+## v0.3.0 visual QA fixes (2026-12-16, issues #4-#9)
+Render perf 273ms -> ~6.3ms/frame at 1280x720 (qa perf loop): virtual-res
+render + nearest upscale, persistent thread-local tile/wall atlas
+(tile/mask/variant/anim bucket, FastHasher), cached parallax sky image
+(quantized cam half-tile + tick/15 bucket, skipped underground), bg
+skipped under opaque tiles, integer shade/wall LUTs with warm tint,
+combined cloud alpha grid+image, row-span vellipse, duplicate-row
+upscale. First-frame warmup 9-16ms.
+Water one-body gradient/surface-line/meniscus/bubbles; underground wall
+noise 24-48px, 45% cap, light floor 0.06, torch emission 18 (+4 tiles)
++ glow halos; ellipse-cluster canopies, decor scatter; sprite outlines,
+boar/bat/slime silhouettes; hill gradients + pines both layers;
+placeable Wall layer (Shift+RMB, auto underground, UNDM2 save, UNDM1
+loads). 13 tests, clippy/fmt clean. QA.md run 2 appended, docs/qa PNGs
+refreshed, demo GIF 5.2MB/82f, screenshot refreshed.
+Next: canopy edge softening, HUD slot size/minimap, subsurface light
+decay, particles, then crafting (#1) / benchmarks (#2).
+
+## v0.4.0 gameplay fidelity (2026-12-16)
+22 bugs fixed, see GAMEPLAY_QA.md. Run 11 t/s accel/friction, jump ~5.8
+tiles variable+coyote+buffer, step-up, substep physics, swim/breath,
+swing mining reach 5, aim-arc combat, fall damage, sand gravity, UNDG1
+full save, smooth camera. 25 core tests, CI green, release v0.4.0.
+
+## v0.5.0 truthful audit (2026-12-16)
+Re-measured everything with examples/audit_probe.rs; prior claims had
+errors (jump 5.60 not 5.8, reach failed at 5 tiles, render 6.3ms was
+cached-scene, day 8min not 24, water staircase, trees solid, torch at
+feet blocked, far-aim whiff, sand deleted torches, 11ms light hitch).
+All fixed; regional light/water/sand; minimap; 27 tests. Visual overall
+honest 63/100 (run1 55). Gaps: crafting, mana, NPCs, biomes, boss,
+multiplayer, mod API, minimap explored persistence.

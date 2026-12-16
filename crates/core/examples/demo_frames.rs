@@ -8,7 +8,7 @@ fn main() {
     std::fs::create_dir_all(&outdir).unwrap();
     let mut game = Game::new(20261216, 1200, 400);
     // Start at dawn.
-    game.tick = undermere_core::DAY_LENGTH_TICKS * 3 / 8;
+    game.tick = undermere_core::DAY_TICKS / 4;
     let (vw, vh, px) = (56usize, 32usize, 17usize);
     let mut frame = 0usize;
     let mut emit = |game: &Game| {

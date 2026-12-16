@@ -15,7 +15,7 @@ fn main() {
         .and_then(|s| s.parse().ok())
         .unwrap_or(20261216);
     let mut game = Game::new(seed, 2400, 600);
-    game.tick = undermere_core::DAY_LENGTH_TICKS * 3 / 8; // morning
+    game.tick = undermere_core::DAY_TICKS / 4; // mid-morning (tick 0 = dawn)
     let mut window = Window::new(
         "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, F5 save, F9 load",
         VIEW_W * PX,
@@ -31,6 +31,7 @@ fn main() {
     };
     let mut prev_hp = game.hp;
     let mut shake = 0.0f32;
+    let mut last = std::time::Instant::now();
     while window.is_open() && !window.is_key_down(Key::Escape) {
         for (i, key) in [
             Key::Key1,
@@ -68,6 +69,28 @@ fn main() {
                 cam_y = pcy - VIEW_H as f32 / 2.0 - 2.5;
             }
         }
+        // Real frame dt (clamped in core), not a fixed 1/60 assumption.
+        let now = std::time::Instant::now();
+        let dt = now
+            .duration_since(last)
+            .as_secs_f32()
+            .clamp(1.0 / 240.0, 1.0 / 20.0);
+        last = now;
+        // Scroll wheel cycles the hotbar.
+        if let Some((_, sy)) = window.get_scroll_wheel() {
+            if sy > 0.0 {
+                game.inventory.selected = (game.inventory.selected + 9) % 10;
+            } else if sy < 0.0 {
+                game.inventory.selected = (game.inventory.selected + 1) % 10;
+            }
+        }
+        // Camera first, so mouse aim uses the same camera as this frame's
+        // render (previously aim lagged one frame behind the camera).
+        let (pcx0, pcy0) = game.player.center();
+        let target_x = pcx0 + game.player.vx * 0.35 - VIEW_W as f32 / 2.0;
+        let target_y = pcy0 + game.player.vy * 0.12 - VIEW_H as f32 / 2.0 - 2.5;
+        cam_x += (target_x - cam_x) * 0.12;
+        cam_y += (target_y - cam_y) * 0.10;
         let (mx, my) = window.get_mouse_pos(MouseMode::Clamp).unwrap_or((0.0, 0.0));
         let mouse_wx = cam_x + mx / PX as f32;
         let mouse_wy = cam_y + my / PX as f32;
@@ -106,19 +129,12 @@ fn main() {
                 None
             },
         };
-        game.step(input, 1.0 / 60.0);
+        game.step(input, dt);
         if game.hp < prev_hp {
             shake = 0.35;
         }
         prev_hp = game.hp;
-        shake = (shake - 1.0 / 60.0).max(0.0);
-        // Smooth camera with velocity lookahead; mouse mapping next frame
-        // uses this same camera, so aim and render never disagree.
-        let (pcx, pcy) = game.player.center();
-        let target_x = pcx + game.player.vx * 0.35 - VIEW_W as f32 / 2.0;
-        let target_y = pcy + game.player.vy * 0.12 - VIEW_H as f32 / 2.0 - 2.5;
-        cam_x += (target_x - cam_x) * 0.12;
-        cam_y += (target_y - cam_y) * 0.10;
+        shake = (shake - dt).max(0.0);
         let sh_x = if shake > 0.0 {
             (game.tick as f32 * 2.7).sin() * shake * 0.4
         } else {

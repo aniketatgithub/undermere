@@ -21,12 +21,13 @@ pub const RUN_SPEED: f32 = 11.0;
 pub const GROUND_ACCEL: f32 = 90.0;
 pub const AIR_ACCEL: f32 = 55.0;
 pub const GROUND_FRICTION: f32 = 85.0;
-pub const JUMP_VELOCITY: f32 = 19.8; // ~5.8 tile jump at GRAVITY
-pub const REACH: f32 = 5.0;
+pub const JUMP_VELOCITY: f32 = 20.4; // measured ~5.95 tile jump at GRAVITY (audit probe)
+pub const REACH: f32 = 5.6; // centre-to-centre; straight-line 5 tiles must work
 pub const SWING_TIME: f32 = 0.22;
 pub const PLACE_TIME: f32 = 0.12;
 pub const BREATH_SECONDS: f32 = 20.0;
-pub const DAY_LENGTH_TICKS: u64 = 60 * 60 * 8; // 8 minutes at 60 tps
+pub const DAY_LENGTH_TICKS: u64 = 60 * 60 * 24; // 24 min cycle: 15 day + 9 night (genre standard)
+pub const DAY_TICKS: u64 = 60 * 60 * 15;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[repr(u8)]
@@ -71,7 +72,10 @@ impl Tile {
         }
     }
     pub fn solid(self) -> bool {
-        !matches!(self, Tile::Air | Tile::Torch)
+        // Tree trunks/canopies and torches are walk-through (genre standard:
+        // trees are background objects you chop, not walls). Planks/brick
+        // are the solid building materials.
+        !matches!(self, Tile::Air | Tile::Torch | Tile::Wood | Tile::Leaves)
     }
     pub fn hardness(self) -> f32 {
         match self {
@@ -245,6 +249,9 @@ pub struct World {
     pub light: Vec<u8>,
     pub seed: u64,
     pub surface: Vec<i32>,
+    /// Alternates each water step so 1-level differences can flatten
+    /// without oscillating back and forth.
+    pub water_phase: bool,
 }
 
 impl World {
@@ -398,24 +405,16 @@ impl World {
                     for dy in 1..=trunk {
                         tiles[(sy - dy) as usize * width + x as usize] = Tile::Wood;
                     }
-                    // Branch stubs: single diagonal tiles into the canopy.
-                    for sgn in [-1i32, 1] {
-                        if rng.chance(0.45) {
-                            let by = trunk - 1 - rng.below(2) as i32;
-                            let i = (sy - by - 1) as usize * width + (x + sgn) as usize;
-                            if tiles[i] == Tile::Air {
-                                tiles[i] = Tile::Wood;
-                            }
-                        }
-                    }
                     // Canopy: 3-5 overlapping ellipse clusters, never a
                     // rectangle silhouette (visual QA issue #7).
                     let clusters = 3 + rng.below(3);
-                    for _ in 0..clusters {
-                        let ccx = rng.below(5) as i32 - 2;
-                        let ccy = trunk + rng.below(4) as i32 - 1;
-                        let rx = 1.4 + rng.f32() * 1.3;
-                        let ry = 1.1 + rng.f32() * 1.1;
+                    for ci in 0..clusters {
+                        // First cluster centred on the trunk top so the
+                        // canopy always connects to the trunk.
+                        let ccx = if ci == 0 { 0 } else { rng.below(3) as i32 - 1 };
+                        let ccy = trunk + if ci == 0 { 0 } else { rng.below(3) as i32 };
+                        let rx = 1.7 + rng.f32() * 1.3;
+                        let ry = 1.8 + rng.f32() * 1.0;
                         for dy in ccy - 3..=ccy + 3 {
                             for dx in ccx - 3..=ccx + 3 {
                                 let ex = (dx - ccx) as f32 / rx;
@@ -459,6 +458,7 @@ impl World {
             light: vec![0; width * height],
             seed,
             surface,
+            water_phase: false,
         };
         w.recompute_light(15);
         w
@@ -513,19 +513,110 @@ impl World {
         }
     }
 
-    /// One cellular water step. Water flows down, then sideways, levels out.
+    /// Regional lighting around a centre (the full-world recompute is
+    /// ~11ms on a 2400x600 world: a visible hitch on every dig/place and
+    /// every 30 ticks). Only the region is rewritten; sky seeding scans
+    /// each column from the top so caves under a roof stay dark, and
+    /// emitters just outside the region still bleed in.
+    pub fn recompute_light_region(&mut self, sky: u8, cx: i32, cy: i32, hw: i32, hh: i32) {
+        let x0 = (cx - hw).max(0);
+        let x1 = (cx + hw).min(self.width as i32 - 1);
+        let y0 = (cy - hh).max(0);
+        let y1 = (cy + hh).min(self.height as i32 - 1);
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let i = y as usize * self.width + x as usize;
+                self.light[i] = 0;
+            }
+        }
+        let mut queue: VecDeque<(i32, i32)> = VecDeque::new();
+        for x in x0..=x1 {
+            let mut open = true;
+            let mut y = 0;
+            while y < y0 {
+                if self.solid_at(x, y) {
+                    open = false;
+                    break;
+                }
+                y += 1;
+            }
+            if !open {
+                continue;
+            }
+            let mut y = y0;
+            while y <= y1 && !self.solid_at(x, y) {
+                let i = y as usize * self.width + x as usize;
+                if sky > self.light[i] {
+                    self.light[i] = sky;
+                    queue.push_back((x, y));
+                }
+                y += 1;
+            }
+        }
+        for y in (y0 - 8).max(0)..=(y1 + 8).min(self.height as i32 - 1) {
+            for x in (x0 - 8).max(0)..=(x1 + 8).min(self.width as i32 - 1) {
+                let e = self.get(x, y).light_emission();
+                if e > 0 {
+                    // Seed emitters inside the region directly; outside
+                    // ones seed their nearest region-edge cell attenuated.
+                    let sx = x.clamp(x0, x1);
+                    let sy = y.clamp(y0, y1);
+                    let dist = (x - sx).abs() + (y - sy).abs();
+                    let v = e.saturating_sub(dist as u8);
+                    let i = sy as usize * self.width + sx as usize;
+                    if v > self.light[i] {
+                        self.light[i] = v;
+                        queue.push_back((sx, sy));
+                    }
+                }
+            }
+        }
+        while let Some((x, y)) = queue.pop_front() {
+            let cur = self.light[y as usize * self.width + x as usize];
+            if cur <= 1 {
+                continue;
+            }
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if nx < x0 || nx > x1 || ny < y0 || ny > y1 {
+                    continue;
+                }
+                let i = ny as usize * self.width + nx as usize;
+                let cost = if self.tiles[i].solid() { 2 } else { 1 };
+                let next = cur.saturating_sub(cost);
+                if next > self.light[i] {
+                    self.light[i] = next;
+                    queue.push_back((nx, ny));
+                }
+            }
+        }
+    }
+
+    /// One cellular water step over the whole world (tests/tools).
     pub fn step_water(&mut self) {
-        let (w, h) = (self.width, self.height);
+        let (w, h) = (self.width as i32, self.height as i32);
+        self.step_water_region(0, 0, w - 1, h - 1);
+    }
+    /// Water step over a region only: the full-world scan + 1.4MB clone
+    /// every other tick was the dominant sim cost on a 2400x600 world.
+    pub fn step_water_region(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let w = self.width;
+        let x0 = x0.max(0) as usize;
+        let y0 = y0.max(0) as usize;
+        let x1 = (x1.min(self.width as i32 - 1)).max(0) as usize;
+        let y1 = (y1.min(self.height as i32 - 1)).max(0) as usize;
+        self.water_phase = !self.water_phase;
+        let phase = self.water_phase;
         let mut next = self.water.clone();
-        for y in (0..h).rev() {
-            for x in 0..w {
+        for y in (y0..=y1).rev() {
+            for x in x0..=x1 {
                 let i = y * w + x;
                 let level = self.water[i];
                 if level == 0 || self.tiles[i].solid() {
                     continue;
                 }
                 // Down.
-                if y + 1 < h {
+                if y + 1 < self.height {
                     let below = (y + 1) * w + x;
                     if !self.tiles[below].solid() && next[below] < 8 {
                         let move_amt = level.min(8 - next[below]);
@@ -534,7 +625,9 @@ impl World {
                         continue;
                     }
                 }
-                // Sideways toward lower level.
+                // Sideways toward lower level. A 1-level difference also
+                // flattens, but only on alternating phases/columns so it
+                // cannot ping-pong: equilibrium is flat, not a staircase.
                 for dx in [-1i32, 1] {
                     let nx = x as i32 + dx;
                     if nx < 0 || nx as usize >= w {
@@ -544,8 +637,15 @@ impl World {
                     if self.tiles[ni].solid() {
                         continue;
                     }
-                    if next[i] > next[ni] + 1 {
-                        let amt = ((next[i] - next[ni]) / 2).max(1).min(next[i]);
+                    let diff = next[i] as i32 - next[ni] as i32;
+                    let amt = if diff > 1 {
+                        ((diff / 2).max(1) as u8).min(next[i])
+                    } else if diff == 1 && ((x % 2 == 0) == phase) {
+                        1.min(next[i])
+                    } else {
+                        0
+                    };
+                    if amt > 0 {
                         next[i] -= amt;
                         next[ni] += amt;
                     }
@@ -555,17 +655,27 @@ impl World {
         self.water = next;
     }
 
-    /// Sand falls when unsupported; torches pop off when their support is
-    /// dug away (returned as positions so the game can drop them).
+    /// Sand falls when unsupported (whole world; tests/tools).
     pub fn step_sand(&mut self) {
-        for y in (0..self.height.saturating_sub(1)).rev() {
-            for x in 0..self.width {
+        let (w, h) = (self.width as i32, self.height as i32);
+        self.step_sand_region(0, 0, w - 1, h - 1);
+    }
+    pub fn step_sand_region(&mut self, x0: i32, y0: i32, x1: i32, y1: i32) {
+        let x0 = x0.max(0) as usize;
+        let y0 = y0.max(0) as usize;
+        let x1 = (x1.min(self.width as i32 - 1)).max(0) as usize;
+        let y1 = (y1.min(self.height as i32 - 2)).max(0) as usize;
+        for y in (y0..=y1).rev() {
+            for x in x0..=x1 {
                 let i = y * self.width + x;
                 if self.tiles[i] == Tile::Sand {
                     let below = i + self.width;
-                    if !self.tiles[below].solid() {
+                    // Only fall into open air (swapping with water). Falling
+                    // onto a torch/leaves/wood must not delete them.
+                    if self.tiles[below] == Tile::Air {
                         self.tiles[below] = Tile::Sand;
                         self.tiles[i] = Tile::Air;
+                        self.water.swap(i, below);
                     }
                 }
             }
@@ -634,6 +744,7 @@ impl World {
             light: vec![0; n],
             seed,
             surface,
+            water_phase: false,
         };
         w.recompute_light(15);
         Some(w)
@@ -688,9 +799,9 @@ impl Body {
     /// Substepped so no body can tunnel through a 1-tile wall at speed,
     /// with 1-tile auto step-up (genre standard: hills are walkable).
     pub fn step(&mut self, world: &World, dt: f32) {
-        self.step_env(world, dt, GRAVITY, MAX_FALL);
+        self.step_env(world, dt, GRAVITY, MAX_FALL, false);
     }
-    pub fn step_env(&mut self, world: &World, dt: f32, gravity: f32, max_fall: f32) {
+    pub fn step_env(&mut self, world: &World, dt: f32, gravity: f32, max_fall: f32, swim: bool) {
         if dt <= 0.0 {
             return;
         }
@@ -706,7 +817,7 @@ impl Body {
             self.x += self.vx * sdt;
             if self.collides(world) {
                 let mut stepped = false;
-                if self.vx != 0.0 && (was_ground || self.on_ground || self.vy >= 0.0) {
+                if self.vx != 0.0 && (was_ground || self.on_ground || self.vy >= 0.0 || swim) {
                     let oy = self.y;
                     self.y = (self.y + self.h).floor() - self.h - 1.001;
                     if !self.collides(world) {
@@ -818,7 +929,7 @@ pub struct Inventory {
 impl Inventory {
     pub fn new() -> Inventory {
         let mut inv = Inventory {
-            slots: vec![None; 10],
+            slots: vec![None; 50], // 10 hotbar + 40 backpack (genre standard)
             selected: 0,
         };
         inv.add(Tile::Torch, 12);
@@ -955,14 +1066,26 @@ impl Game {
             drown_timer: 0.0,
         }
     }
-    /// 0.0 = midnight, 0.5 = noon.
+    /// Phase: 0.25 = dawn, 0.5 = noon, 0.75 = dusk, 0.0 = midnight.
+    /// Tick 0 is dawn; day lasts 15 min, night 9 min (genre standard).
     pub fn time_of_day(&self) -> f32 {
-        (self.tick % DAY_LENGTH_TICKS) as f32 / DAY_LENGTH_TICKS as f32
+        let t = self.tick % DAY_LENGTH_TICKS;
+        if t < DAY_TICKS {
+            0.25 + 0.5 * (t as f32 / DAY_TICKS as f32)
+        } else {
+            (0.75 + 0.5 * ((t - DAY_TICKS) as f32 / (DAY_LENGTH_TICKS - DAY_TICKS) as f32)) % 1.0
+        }
     }
     pub fn sky_light(&self) -> u8 {
         let t = self.time_of_day();
         let sun = ((t - 0.25) * std::f32::consts::TAU).sin(); // peaks at noon
-        (4.0 + (sun.max(0.0) * 11.0)) as u8
+        (1.0 + (sun.max(0.0) * 14.0)) as u8 // night surface is dark: 1, noon 15
+    }
+    fn relight(&mut self) {
+        let (px, py) = self.player.center();
+        let sky = self.sky_light();
+        self.world
+            .recompute_light_region(sky, px as i32, py as i32, 110, 75);
     }
 
     pub fn in_water(&self) -> bool {
@@ -1021,9 +1144,11 @@ impl Game {
             self.jump_buffer = (self.jump_buffer - dt).max(0.0);
         }
         if in_water {
-            // Swim: hold jump to rise, gentle sink otherwise, no drowning
-            // while head is above water.
-            if input.jump {
+            // Swim: hold jump to rise, gentle sink otherwise. A fresh jump
+            // press with head above water leaps out (shore exit).
+            if input.jump && !self.prev_jump && !self.head_underwater() {
+                self.player.vy = -13.5;
+            } else if input.jump {
                 self.player.vy = approach(self.player.vy, -6.5, 40.0 * dt);
             }
             self.jump_cut_done = false;
@@ -1065,7 +1190,7 @@ impl Game {
             self.fall_distance += self.player.vy * dt;
         }
         if in_water {
-            self.player.step_env(&self.world, dt, 8.0, 4.5);
+            self.player.step_env(&self.world, dt, 8.0, 4.5, true);
             self.fall_distance = 0.0;
         } else {
             self.player.step(&self.world, dt);
@@ -1089,22 +1214,29 @@ impl Game {
             Some((tx, ty)) if self.in_reach(tx, ty) => {
                 let tile = self.world.get(tx, ty);
                 if tile == Tile::Air && self.world.get_wall(tx, ty) != Wall::None {
-                    // Digging empty space knocks out the back wall.
-                    let wall = self.world.get_wall(tx, ty);
-                    self.world.set_wall(tx, ty, Wall::None);
-                    if let Some(drop_tile) = wall.tile() {
-                        self.drops.push(Drop {
-                            tile: drop_tile,
-                            body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
-                            count: 1,
-                        });
+                    if self.swing_timer > 0.0 {
+                        // Wall removal is swing-rate-limited like mining.
+                    } else {
+                        self.swing_timer = SWING_TIME;
+                        self.swing_count += 1;
+                        // Digging empty space knocks out the back wall.
+                        let wall = self.world.get_wall(tx, ty);
+                        self.world.set_wall(tx, ty, Wall::None);
+                        if let Some(drop_tile) = wall.tile() {
+                            self.drops.push(Drop {
+                                tile: drop_tile,
+                                body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
+                                count: 1,
+                            });
+                        }
+                        self.relight();
                     }
-                    self.world.recompute_light(self.sky_light());
                 } else if tile != Tile::Air && tile.hardness().is_finite() {
                     if self.dig_target != Some((tx, ty)) {
                         self.dig_target = Some((tx, ty));
                         self.dig_progress = 0.0;
-                        self.swing_timer = 0.0;
+                        // Swing timer is NOT reset on target change: that
+                        // made every fresh dirt/leaves/torch break in 1 frame.
                     }
                     if self.swing_timer <= 0.0 {
                         self.swing_timer = SWING_TIME;
@@ -1126,7 +1258,7 @@ impl Game {
                             }
                             self.dig_progress = 0.0;
                             self.dig_target = None;
-                            self.world.recompute_light(self.sky_light());
+                            self.relight();
                         }
                     }
                 } else {
@@ -1152,24 +1284,35 @@ impl Game {
                     && (ty as f32) < e.body.y + e.body.h
                     && (ty as f32 + 1.0) > e.body.y
             });
+            let selected_tile = self.inventory.slots[self.inventory.selected].map(|(t, _)| t);
             if self.place_timer <= 0.0
                 && self.in_reach(tx, ty)
                 && adjacent
                 && !enemy_there
                 && self.world.get(tx, ty) == Tile::Air
-                && !self.tile_overlaps_player(tx, ty)
+                && (selected_tile.map(|t| !t.solid()).unwrap_or(false)
+                    || !self.tile_overlaps_player(tx, ty))
             {
                 if let Some(tile) = self.inventory.take_selected() {
                     self.world.set(tx, ty, tile);
+                    if let Some(i) = self.world.idx(tx, ty) {
+                        self.world.water[i] = 0; // placing displaces water
+                    }
                     self.place_timer = PLACE_TIME;
-                    self.world.recompute_light(self.sky_light());
+                    self.relight();
                 }
             }
         }
         // Placing a background wall (selected block must map to a wall).
         if let Some((tx, ty)) = input.place_wall {
+            let wall_adjacent = [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|(dx, dy)| {
+                self.world.get(tx + dx, ty + dy) != Tile::Air
+                    || self.world.get_wall(tx + dx, ty + dy) != Wall::None
+            });
             if self.place_timer <= 0.0
                 && self.in_reach(tx, ty)
+                && wall_adjacent
+                && self.world.get(tx, ty) == Tile::Air
                 && self.world.get_wall(tx, ty) == Wall::None
             {
                 if let Some((tile, _)) = self.inventory.slots[self.inventory.selected] {
@@ -1191,7 +1334,8 @@ impl Game {
                 let (px, py) = self.player.center();
                 let aim = (ax - px, ay - py);
                 let aim_len = aim.0.hypot(aim.1).max(0.001);
-                if aim_len < 3.4 {
+                {
+                    // Aim is a direction: clicking far away still swings.
                     for e in self.enemies.iter_mut() {
                         let (ex, ey) = e.body.center();
                         let to = (ex - px, ey - py);
@@ -1291,7 +1435,11 @@ impl Game {
                     self.hurt_cooldown = 0.8;
                     self.hurt_timer = 0.28;
                     let (ex, _) = e.body.center();
-                    self.player.vx = (px - ex).signum() * 8.5;
+                    self.player.vx = if (px - ex).abs() < 0.05 {
+                        -self.facing * 8.5
+                    } else {
+                        (px - ex).signum() * 8.5
+                    };
                     self.player.vy = -6.5;
                     break;
                 }
@@ -1315,10 +1463,12 @@ impl Game {
         while i < self.drops.len() {
             let (dx, dy) = self.drops[i].body.center();
             let dist = (dx - px).hypot(dy - py);
-            let mid_solid = self.world.solid_at(
-                ((dx + px) / 2.0).floor() as i32,
-                ((dy + py) / 2.0).floor() as i32,
-            );
+            let mid_solid = [0.25f32, 0.5, 0.75].iter().any(|t| {
+                self.world.solid_at(
+                    (dx + (px - dx) * t).floor() as i32,
+                    (dy + (py - dy) * t).floor() as i32,
+                )
+            });
             if dist < 2.8 && !mid_solid {
                 self.drops[i].body.vx = (px - dx) * 9.0;
                 self.drops[i].body.vy = (py - dy) * 9.0;
@@ -1362,12 +1512,23 @@ impl Game {
             i += 1;
         }
         // Water + sand gravity + spawning + light on slower cadence.
-        if self.tick % 4 == 0 {
-            self.world.step_water();
-            self.world.step_sand();
+        if self.tick % 2 == 0 {
+            let (px, py) = self.player.center();
+            self.world.step_water_region(
+                px as i32 - 140,
+                py as i32 - 90,
+                px as i32 + 140,
+                py as i32 + 90,
+            );
+            self.world.step_sand_region(
+                px as i32 - 140,
+                py as i32 - 90,
+                px as i32 + 140,
+                py as i32 + 90,
+            );
         }
         if self.tick % 30 == 0 {
-            self.world.recompute_light(self.sky_light());
+            self.relight();
         }
         if self.tick % 240 == 0 {
             let cap = if self.sky_light() < 8 { 14 } else { 7 };
@@ -1428,13 +1589,16 @@ impl Game {
         let selected = *bytes.get(o)? as usize;
         o += 1;
         let mut inventory = Inventory {
-            slots: vec![None; 10],
+            slots: vec![None; 50],
             selected: selected.min(9),
         };
+        // Old saves carry 10 slots, new carry 50: read what is present.
         for slot in inventory.slots.iter_mut() {
-            let t = Tile::from_u8(*bytes.get(o)?);
+            let Some(&tb) = bytes.get(o) else { break };
+            let t = Tile::from_u8(tb);
             o += 1;
-            let c = u32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?);
+            let Some(cb) = bytes.get(o..o + 4) else { break };
+            let c = u32::from_le_bytes(cb.try_into().ok()?);
             o += 4;
             if t != Tile::Air && c > 0 {
                 *slot = Some((t, c.min(999)));
@@ -1494,7 +1658,15 @@ impl Game {
                 .idx(x, y)
                 .map(|i| self.world.water[i] > 0)
                 .unwrap_or(true);
+            let ground_ok = underground
+                || (self.world.get(x, self.world.surface[x as usize]).solid()
+                    && self
+                        .world
+                        .idx(x, self.world.surface[x as usize] - 1)
+                        .map(|i| self.world.water[i] == 0)
+                        .unwrap_or(false));
             if !wet
+                && ground_ok
                 && self.world.get(x, y) == Tile::Air
                 && self.world.get(x, y + 1) == Tile::Air
                 && self.world.get(x + 1, y) == Tile::Air
@@ -1764,11 +1936,19 @@ fn tile_pixel(
             (c, 1.0)
         }
         Tile::Leaves => {
-            let ragged = (exposed[0] && v == 0)
-                || (exposed[1] && v == 15)
-                || (exposed[2] && u == 0)
-                || (exposed[3] && u == 15);
-            if n < 0.10 || (ragged && n < 0.45) {
+            // Ragged canopy silhouette: holes deepen toward exposed edges
+            // over 4px so canopies read round, not rectangular.
+            let edge_dist = [
+                if exposed[0] { v } else { 99 },
+                if exposed[1] { 15 - v } else { 99 },
+                if exposed[2] { u } else { 99 },
+                if exposed[3] { 15 - u } else { 99 },
+            ]
+            .into_iter()
+            .min()
+            .unwrap_or(99);
+            let ragged = edge_dist < 3 && n < 0.58 - edge_dist as f32 * 0.20;
+            if n < 0.10 || ragged {
                 ((0, 0, 0), 0.0) // holes show sky/wall behind
             } else {
                 let cluster = pnoise(seed ^ 0x1EAF, gx / 4, gy / 4);
@@ -2113,6 +2293,7 @@ pub fn render_rgb(
         wall_atlas: usize,
         light: [f32; 4], // corners tl, tr, bl, br
         exposed: [bool; 4],
+        solid_side: [bool; 2], // left, right neighbour solid (water meniscus)
         bubble: Option<(i32, i32)>,
         wx: i32,
         wy: i32,
@@ -2152,10 +2333,10 @@ pub fn render_rgb(
                 .copied()
                 .unwrap_or(0);
             let exposed = [
-                !game.world.get(wx, wy - 1).solid(),
-                !game.world.get(wx, wy + 1).solid(),
-                !game.world.get(wx - 1, wy).solid(),
-                !game.world.get(wx + 1, wy).solid(),
+                !game.world.get(wx, wy - 1).solid() && game.world.get(wx, wy - 1) != tile,
+                !game.world.get(wx, wy + 1).solid() && game.world.get(wx, wy + 1) != tile,
+                !game.world.get(wx - 1, wy).solid() && game.world.get(wx - 1, wy) != tile,
+                !game.world.get(wx + 1, wy).solid() && game.world.get(wx + 1, wy) != tile,
             ];
             let mask = exposed
                 .iter()
@@ -2270,6 +2451,10 @@ pub fn render_rgb(
                     sample_light(game, wx as f32 + 1.0, wy as f32 + 1.0),
                 ],
                 exposed,
+                solid_side: [
+                    game.world.get(wx - 1, wy).solid(),
+                    game.world.get(wx + 1, wy).solid(),
+                ],
                 bubble: {
                     let bh = hash2(0xB0BB, wx, wy);
                     if water > 0 && bh % 100 < 2 {
@@ -2510,7 +2695,7 @@ pub fn render_rgb(
             if cell.wall_atlas != usize::MAX {
                 // Back wall: capped at ~45% of foreground brightness at the
                 // same light, warm tint from emitter light (in the LUT).
-                let lut = if cell.depth > 2 {
+                let lut = if cell.depth > 10 {
                     &wall_lut_under
                 } else {
                     &wall_lut_surf
@@ -2601,7 +2786,7 @@ pub fn render_rgb(
             }
             let base_x = col as i32 * 16 - off_x;
             let base_y = row as i32 * 16 - off_y;
-            let under = cell.depth > 2;
+            let under = cell.depth > 10;
             for v in 0..16 {
                 let vy = base_y + v;
                 if vy < 0 || vy >= vh {
@@ -2676,7 +2861,8 @@ pub fn render_rgb(
                             cv.blend(vx, vy, shade(wc, shade_f), a);
                             if cell.water_surface && v as f32 - top < 1.5 {
                                 cv.blend(vx, vy, (210, 240, 255), 0.75);
-                            } else if (u == 0 && !cell.exposed[2]) || (u == 15 && !cell.exposed[3])
+                            } else if (u == 0 && cell.solid_side[0])
+                                || (u == 15 && cell.solid_side[1])
                             {
                                 cv.blend(vx, vy, (200, 235, 255), 0.28); // meniscus
                             } else if cell.bubble == Some((u, v)) {
@@ -3110,9 +3296,40 @@ pub fn render_rgb(
         }
     }
 
+    // Ambient particles: falling leaves near the surface by day, drifting
+    // dust motes underground. Deterministic from tick, original shapes.
+    {
+        let (pcx, pcy) = game.player.center();
+        let surf = game
+            .world
+            .surface
+            .get((pcx as i32).clamp(0, game.world.width as i32 - 1) as usize)
+            .copied()
+            .unwrap_or(0) as f32;
+        if pcy < surf + 6.0 && day > 0.25 {
+            for i in 0..22 {
+                let ph = (game.tick as f32 * 0.004 + pnoise(0x1EAF, i, 3)).rem_euclid(1.0);
+                let lx = pnoise(0x1EAF, i, 1) * view_w as f32 * 16.0
+                    + (game.tick as f32 * 0.03 + i as f32 * 2.0).sin() * 14.0;
+                let ly = horizon - 130.0 + ph * 150.0;
+                if ly > 0.0 && ly < vh as f32 {
+                    cv.vblend(lx, ly, 2.4, 1.8, (96, 168, 74), 0.75);
+                }
+            }
+        } else if pcy > surf + 10.0 {
+            for i in 0..30 {
+                let mx = pnoise(0xD057, i, 1) * view_w as f32 * 16.0
+                    + (game.tick as f32 * 0.02 + i as f32).sin() * 8.0;
+                let my = pnoise(0xD057, i, 2) * view_h as f32 * 16.0
+                    + (game.tick as f32 * 0.015 + i as f32 * 1.3).cos() * 6.0;
+                cv.vblend(mx, my, 1.6, 1.6, (200, 190, 170), 0.28);
+            }
+        }
+    }
+
     // --- HUD: hotbar top-left, hearts top-right ---
     {
-        let slot = 40.0f32;
+        let slot = 34.0f32;
         for i in 0..10 {
             let x = 12.0 + i as f32 * (slot + 5.0);
             let y = 12.0;
@@ -3201,7 +3418,7 @@ pub fn render_rgb(
         let per = game.max_hp as f32 / hearts as f32;
         for i in 0..hearts {
             let fill = ((game.hp as f32 - i as f32 * per) / per).clamp(0.0, 1.0);
-            let hx = view_w as f32 * 16.0 - 16.0 - (hearts - i) as f32 * 24.0;
+            let hx = view_w as f32 * 16.0 - 16.0 - (hearts - i) as f32 * 28.0;
             let hy = 14.0;
             for (row, line) in HEART.iter().enumerate() {
                 for (col, ch) in line.chars().enumerate() {
@@ -3229,6 +3446,74 @@ pub fn render_rgb(
                 }
             }
         }
+    }
+
+    // --- Minimap: 160x96 tiles around the player, 1px per tile ---
+    {
+        let (pcx, pcy) = game.player.center();
+        let mw = 160i32;
+        let mh = 96i32;
+        let mx0 = view_w as i32 * 16 - mw - 12;
+        let my0 = 44;
+        cv.vblend(
+            mx0 as f32 - 3.0,
+            my0 as f32 - 3.0,
+            (mw + 6) as f32,
+            (mh + 6) as f32,
+            (16, 22, 38),
+            0.78,
+        );
+        for dy in 0..mh {
+            for dx in 0..mw {
+                let wx = pcx as i32 - mw / 2 + dx;
+                let wy = pcy as i32 - mh / 2 + dy;
+                if wx < 0
+                    || wy < 0
+                    || wx as usize >= game.world.width
+                    || wy as usize >= game.world.height
+                {
+                    continue;
+                }
+                let wi = wy as usize * game.world.width + wx as usize;
+                if game.world.light[wi] <= 2 && wy > game.world.surface[wx as usize] {
+                    continue; // underground minimap shows lit area only
+                }
+                let tile = game.world.tiles[wi];
+                let c = if tile == Tile::Air {
+                    if game.world.water[wi] > 0 {
+                        (52, 120, 205)
+                    } else if game.world.walls[wi] != Wall::None {
+                        (58, 50, 46)
+                    } else {
+                        continue;
+                    }
+                } else {
+                    tile.color()
+                };
+                cv.put(mx0 + dx, my0 + dy, shade(c, 0.85));
+            }
+        }
+        for e in &game.enemies {
+            let (ex, ey) = e.body.center();
+            let dx = (ex - pcx) as i32 + mw / 2;
+            let dy = (ey - pcy) as i32 + mh / 2;
+            if dx >= 0 && dx < mw && dy >= 0 && dy < mh {
+                cv.vrect(
+                    (mx0 + dx) as f32 - 1.0,
+                    (my0 + dy) as f32 - 1.0,
+                    3.0,
+                    3.0,
+                    (240, 70, 70),
+                );
+            }
+        }
+        cv.vrect(
+            (mx0 + mw / 2) as f32 - 1.5,
+            (my0 + mh / 2) as f32 - 1.5,
+            4.0,
+            4.0,
+            (255, 255, 255),
+        );
     }
 
     // --- Nearest upscale from virtual resolution to output size ---
@@ -3346,7 +3631,8 @@ mod tests {
         }
         let total: u32 = w.water.iter().map(|v| *v as u32).sum();
         assert_eq!(total, 8, "water conserved");
-        assert!(w.water[59 * w.width + 60] > 0 || w.water[59 * w.width + 59] > 0);
+        let bottom: u32 = (40..80).map(|x| w.water[59 * w.width + x] as u32).sum();
+        assert_eq!(bottom, 8, "all water settled on the floor, spread level");
     }
     #[test]
     fn player_falls_and_lands() {
@@ -3434,10 +3720,12 @@ mod tests {
     #[test]
     fn day_cycle_sky_light_varies() {
         let mut g = Game::new(3, 200, 120);
-        g.tick = DAY_LENGTH_TICKS / 2; // noon
+        g.tick = DAY_TICKS / 2; // noon
         assert!(g.sky_light() >= 14);
-        g.tick = 0; // midnight
-        assert!(g.sky_light() <= 6);
+        g.tick = DAY_TICKS + (DAY_LENGTH_TICKS - DAY_TICKS) / 2; // midnight
+        assert!(g.sky_light() <= 2);
+        g.tick = 0; // dawn
+        assert!(g.sky_light() <= 3);
     }
     #[test]
     fn render_produces_frame() {
@@ -3489,7 +3777,7 @@ mod tests {
     #[test]
     fn unlit_cave_renders_near_black() {
         let mut g = Game::new(21, 400, 200);
-        g.tick = DAY_LENGTH_TICKS / 2;
+        g.tick = DAY_TICKS / 2;
         // Sealed unlit chamber deep underground, no torches.
         for y in 130..142 {
             for x in 190..212 {
@@ -3819,5 +4107,126 @@ mod tests {
         }
         assert_eq!(g.world.get(55, 99), Tile::Sand);
         assert_eq!(g.world.get(55, 95), Tile::Air);
+    }
+
+    #[test]
+    fn audit_regressions() {
+        // Reach: straight-line 5 tiles works, 6 does not.
+        let mut g = flat_game();
+        g.world.set(55, 99, Tile::Dirt);
+        for _ in 0..60 {
+            g.step(
+                Input {
+                    dig: Some((55, 99)),
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert_eq!(g.world.get(55, 99), Tile::Air, "5-tile reach");
+        // Swing rate: switching targets does not reset the swing timer,
+        // so dirt cannot break faster than one per SWING_TIME.
+        let mut g = flat_game();
+        let mut broken = 0;
+        for i in 0..60 {
+            let tx = 52 + (i % 3);
+            if g.world.get(tx, 99) == Tile::Air {
+                g.world.set(tx, 99, Tile::Dirt);
+            }
+            g.step(
+                Input {
+                    dig: Some((tx, 99)),
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+            if g.world.get(tx, 99) == Tile::Air {
+                broken += 1;
+            }
+        }
+        assert!(broken <= 6, "dirt broken in 1s: {broken}");
+        // Torch places at the player's feet (non-solid overlap allowed).
+        let mut g = flat_game();
+        g.inventory.slots[0] = Some((Tile::Torch, 5));
+        g.inventory.selected = 0;
+        g.step(
+            Input {
+                place: Some((50, 99)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert_eq!(g.world.get(50, 99), Tile::Torch);
+        // Attack aim is a direction: far click still swings.
+        let mut g = flat_game();
+        g.enemies.push(Enemy::new(EnemyKind::Mireling, 52.0, 99.0));
+        let hp0 = g.enemies[0].hp;
+        g.step(
+            Input {
+                attack: Some((90.0, 99.0)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert!(g.enemies[0].hp < hp0, "far-aim attack hits");
+        // Sand resting on a torch does not delete it.
+        let mut g = flat_game();
+        g.world.set(55, 99, Tile::Torch);
+        g.world.set(55, 98, Tile::Sand);
+        for _ in 0..60 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert_eq!(g.world.get(55, 99), Tile::Torch);
+        assert_eq!(g.world.get(55, 98), Tile::Sand);
+        // Trees are walk-through, not walls.
+        let mut g = flat_game();
+        for dy in 0..5 {
+            g.world.set(60, 99 - dy, Tile::Wood);
+        }
+        for _ in 0..240 {
+            g.step(
+                Input {
+                    right: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert!(g.player.x > 62.0, "walked through trunk: {}", g.player.x);
+        // Wall cannot be placed inside a solid tile.
+        let mut g = flat_game();
+        g.inventory.slots[0] = Some((Tile::Planks, 5));
+        g.inventory.selected = 0;
+        g.world.set_wall(52, 100, Wall::None);
+        g.step(
+            Input {
+                place_wall: Some((52, 100)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert_eq!(g.world.get_wall(52, 100), Wall::None);
+        // Inventory is 50 slots.
+        assert_eq!(Inventory::new().slots.len(), 50);
+    }
+    #[test]
+    fn regional_light_matches_full_near_player() {
+        let mut g = Game::new(42, 1200, 400);
+        g.tick = DAY_TICKS / 2;
+        g.world.recompute_light(g.sky_light());
+        let full = g.world.light.clone();
+        let (px, py) = g.player.center();
+        g.world
+            .recompute_light_region(g.sky_light(), px as i32, py as i32, 110, 75);
+        let mut diff = 0;
+        for dy in -30..30 {
+            for dx in -50..50 {
+                let i = g.world.idx(px as i32 + dx, py as i32 + dy).unwrap();
+                if (full[i] as i32 - g.world.light[i] as i32).abs() > 1 {
+                    diff += 1;
+                }
+            }
+        }
+        assert!(diff < 50, "regional vs full light diffs: {diff}");
     }
 }

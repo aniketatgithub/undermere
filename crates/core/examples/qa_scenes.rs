@@ -8,7 +8,9 @@
 #![allow(clippy::chunks_exact_to_as_chunks)]
 use std::io::Write;
 use std::time::Instant;
-use undermere_core::{render_rgb, Enemy, EnemyKind, Game, Input, Tile, Wall, DAY_LENGTH_TICKS};
+use undermere_core::{
+    render_rgb, Enemy, EnemyKind, Game, Input, Tile, Wall, DAY_LENGTH_TICKS, DAY_TICKS,
+};
 
 const VW: usize = 64;
 const VH: usize = 36;
@@ -57,7 +59,7 @@ fn main() {
 
     // 1. Surface day: walk right with hops.
     let mut g = Game::new(seed, 1200, 400);
-    g.tick = DAY_LENGTH_TICKS / 2; // noon
+    g.tick = DAY_TICKS / 2; // noon
     settle(&mut g, 90, Input::default());
     for i in 0..180 {
         g.step(
@@ -72,7 +74,7 @@ fn main() {
     emit(&g, &outdir, "01-surface-day");
 
     // 2. Surface night: same spot, midnight, torch placed.
-    g.tick = 0;
+    g.tick = DAY_TICKS + (DAY_LENGTH_TICKS - DAY_TICKS) / 2; // midnight
     let (px, py) = g.player.center();
     g.world.set(px as i32 + 2, py as i32, Tile::Torch);
     g.world.recompute_light(g.sky_light());
@@ -81,7 +83,7 @@ fn main() {
 
     // 3. Cave: teleport deep, carve a chamber, torches + ores + glowcrystal.
     let mut g = Game::new(seed, 1200, 400);
-    g.tick = DAY_LENGTH_TICKS / 2;
+    g.tick = DAY_TICKS / 2;
     let cx = 600i32;
     let cy = 220i32;
     for y in cy - 6..cy + 4 {
@@ -105,7 +107,7 @@ fn main() {
 
     // 4. Water: surface basin filled, player at edge, let it settle/flow.
     let mut g = Game::new(seed, 1200, 400);
-    g.tick = DAY_LENGTH_TICKS / 2;
+    g.tick = DAY_TICKS / 2;
     settle(&mut g, 90, Input::default());
     let (px, py) = g.player.center();
     let (bx, by) = (px as i32 + 4, py as i32 + 2);
@@ -129,7 +131,7 @@ fn main() {
 
     // 5. Combat: all three enemy kinds converging, player attacking.
     let mut g = Game::new(seed, 1200, 400);
-    g.tick = DAY_LENGTH_TICKS * 3 / 4; // dusk
+    g.tick = DAY_TICKS; // dusk
     settle(&mut g, 90, Input::default());
     let (px, py) = g.player.center();
     g.enemies
@@ -152,7 +154,7 @@ fn main() {
 
     // 6. Building: plank/brick/glass house with torches on surface, noon.
     let mut g = Game::new(seed, 1200, 400);
-    g.tick = DAY_LENGTH_TICKS / 2;
+    g.tick = DAY_TICKS / 2;
     settle(&mut g, 90, Input::default());
     let (px, py) = g.player.center();
     let (hx, hy) = (px as i32 + 3, py as i32 + 2); // floor row
@@ -200,7 +202,7 @@ fn main() {
 
     // Perf: sim step with 500 enemies + render, release numbers.
     let mut g = Game::new(seed, 2400, 600);
-    g.tick = DAY_LENGTH_TICKS / 2;
+    g.tick = DAY_TICKS / 2;
     settle(&mut g, 60, Input::default());
     let (px, py) = g.player.center();
     for i in 0..500 {

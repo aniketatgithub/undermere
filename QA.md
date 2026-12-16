@@ -132,3 +132,26 @@ Same six scenes re-rendered (`docs/qa/01..06-*.png` refreshed).
 - Subsurface dirt goes near-black within ~6 tiles at noon; consider a
   gentler underground light decay for foreground tiles near surface.
 - Particles still subtle in stills; no ambient dust/leaves.
+
+## Run 3 — 2026-12-16 (v0.5.0 audit, re-measured, prior claims not trusted)
+
+Scenes re-rendered to `docs/qa/01..06-*.png` and inspected. Honest scores
+(baseline run 1 overall 55; run 2 did not publish a new overall):
+
+| Category | Run 1 | Run 3 | Evidence |
+|---|---|---|---|
+| Tiles | 62 | 66 | Subsurface dirt now readable ~6 tiles down at noon (was near-black band); still procedural noise, no biome variety |
+| Autotile | 55 | 60 | Leaf edges ragged over 3px, canopies connect to trunks; still no slopes/half-tiles |
+| Sprites/animation | 48 | 55 | Outlines + silhouettes from run 2 hold; player still small/flat at gameplay zoom |
+| Lighting | 58 | 64 | Night surface actually dark now (sky light 1); cave pools warm; light still leaks in squares at edges |
+| Parallax | 52 | 58 | Treelines/gradients hold; hills still simple bands up close |
+| Water | 45 | 68 | One body, flat equilibrium surface, no stripes/meniscus bug; no waterfalls/reflection |
+| HUD | 66 | 72 | Minimap added (lit underground only), smaller hotbar, hearts no longer overlap; count still overlaps icon, no mana |
+| Grading | 70 | 72 | 24-min cycle dawn/noon/dusk/midnight all read correctly |
+| Particles | 40 | 52 | Falling leaves by day, cave dust, embers/fireflies; still no combat hit particles |
+| **Overall** | **55** | **63** | Real improvement, still not pixel-faithful: hand-authored sprite detail, biomes, furniture/NPCs, armor, lava remain absent |
+
+Perf truth: run 2's ~6.3ms render was same-scene cached. Moving camera
+measured 7.9ms before this pass, 6.7ms after (minimap included); first
+render of a new scene 9-44ms while caches warm. Sim step 500 enemies
+0.21ms. Client frame budget is met in steady state, not on scene cuts.
