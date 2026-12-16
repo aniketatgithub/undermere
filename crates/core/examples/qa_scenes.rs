@@ -4,6 +4,8 @@
 //! prints regression/perf checks. Scenes: surface day/night, cave, water,
 //! combat, building. Comparison is measurements/description only; all art
 //! is original procedural work.
+#![allow(unknown_lints)]
+#![allow(clippy::chunks_exact_to_as_chunks)]
 use std::io::Write;
 use std::time::Instant;
 use undermere_core::{render_rgb, Enemy, EnemyKind, Game, Input, Tile, Wall, DAY_LENGTH_TICKS};
