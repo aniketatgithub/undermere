@@ -7,6 +7,7 @@
 
 #![allow(unknown_lints)]
 #![allow(clippy::manual_is_multiple_of)]
+#![allow(clippy::chunks_exact_to_as_chunks)]
 
 use std::collections::VecDeque;
 
