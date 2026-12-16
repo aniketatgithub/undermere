@@ -29,7 +29,18 @@ cargo run --release -p undermere -- 12345   # your own seed
 | 1-0 | Hotbar slot |
 | F5 / F9 | Save / load world |
 
-## What is in v0.1
+## What is in v0.2
+
+- Full visual fidelity pass: 16x16 virtual-pixel tiles with procedural
+  per-pixel textures (grass fringe, dirt clumps, stone cracks, bark grain,
+  ore sparkle), autotile edge outlines and rounded corners, parallax sky
+  with sun/moon, clouds and hill layers, smooth bilinear lighting,
+  translucent animated water, animated character/enemy sprites, particles,
+  hearts + hotbar HUD. All art is original and generated in code.
+
+![Undermere screenshot](docs/screenshot.png)
+
+## What was in v0.1
 
 - Procedural worldgen: hills, trees, lakes, cave tunnels and caverns, copper
   and iron veins, glowcrystal clusters deep underground, deepstone layer

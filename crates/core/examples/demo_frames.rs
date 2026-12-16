@@ -9,11 +9,18 @@ fn main() {
     let mut game = Game::new(20261216, 1200, 400);
     // Start at dawn.
     game.tick = undermere_core::DAY_LENGTH_TICKS * 3 / 8;
-    let (vw, vh, px) = (56usize, 34usize, 13usize);
+    let (vw, vh, px) = (56usize, 32usize, 17usize);
     let mut frame = 0usize;
     let mut emit = |game: &Game| {
         let (cx, cy) = game.player.center();
-        let buf = render_rgb(game, cx - vw as f32 / 2.0, cy - vh as f32 / 2.0, vw, vh, px);
+        let buf = render_rgb(
+            game,
+            cx - vw as f32 / 2.0,
+            cy - vh as f32 / 2.0 - 2.5,
+            vw,
+            vh,
+            px,
+        );
         let path = format!("{outdir}/frame_{frame:04}.ppm");
         let mut f = std::fs::File::create(&path).unwrap();
         write!(f, "P6\n{} {}\n255\n", vw * px, vh * px).unwrap();

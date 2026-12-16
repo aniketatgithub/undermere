@@ -6,7 +6,7 @@ use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
 use undermere_core::{render_rgb, Game, Input};
 
 const VIEW_W: usize = 64;
-const VIEW_H: usize = 38;
+const VIEW_H: usize = 36;
 const PX: usize = 20;
 
 fn main() {
@@ -59,7 +59,7 @@ fn main() {
         }
         let (pcx, pcy) = game.player.center();
         let cam_x = pcx - VIEW_W as f32 / 2.0;
-        let cam_y = pcy - VIEW_H as f32 / 2.0;
+        let cam_y = pcy - VIEW_H as f32 / 2.0 - 2.5;
         let (mx, my) = window.get_mouse_pos(MouseMode::Clamp).unwrap_or((0.0, 0.0));
         let mouse_wx = cam_x + mx / PX as f32;
         let mouse_wy = cam_y + my / PX as f32;
@@ -93,7 +93,7 @@ fn main() {
         let rgb = render_rgb(
             &game,
             pcx - VIEW_W as f32 / 2.0,
-            pcy - VIEW_H as f32 / 2.0,
+            pcy - VIEW_H as f32 / 2.0 - 2.5,
             VIEW_W,
             VIEW_H,
             PX,
@@ -101,36 +101,6 @@ fn main() {
         for (i, px) in buffer.iter_mut().enumerate() {
             let o = i * 3;
             *px = ((rgb[o] as u32) << 16) | ((rgb[o + 1] as u32) << 8) | rgb[o + 2] as u32;
-        }
-        // Health bar + hotbar overlay.
-        let hp_w = (game.hp.max(0) as usize * 2).min(200);
-        for y in 10..24 {
-            for x in 10..214 {
-                buffer[y * VIEW_W * PX + x] = if x < 10 + hp_w { 0xD94040 } else { 0x222222 };
-            }
-        }
-        for i in 0..10 {
-            let x0 = 10 + i * 46;
-            let y0 = VIEW_H * PX - 52;
-            let border = if i == game.inventory.selected {
-                0xFFD94D
-            } else {
-                0x333333
-            };
-            for y in y0..y0 + 42 {
-                for x in x0..x0 + 42 {
-                    buffer[y * VIEW_W * PX + x] = border;
-                }
-            }
-            if let Some((tile, _)) = game.inventory.slots[i] {
-                let (r, g, b) = tile.color();
-                let c = ((r as u32) << 16) | ((g as u32) << 8) | b as u32;
-                for y in y0 + 6..y0 + 36 {
-                    for x in x0 + 6..x0 + 36 {
-                        buffer[y * VIEW_W * PX + x] = c;
-                    }
-                }
-            }
         }
         window
             .update_with_buffer(&buffer, VIEW_W * PX, VIEW_H * PX)

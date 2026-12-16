@@ -5,6 +5,7 @@
 //! as it runs in the client. Given the same seed and the same inputs, every
 //! run produces the same world.
 
+#![allow(unknown_lints)]
 #![allow(clippy::manual_is_multiple_of)]
 
 use std::collections::VecDeque;
@@ -308,7 +309,10 @@ impl World {
                     }
                     for dy in trunk - 1..=trunk + 2 {
                         for dx in -2..=2i32 {
-                            if dx.abs() == 2 && dy == trunk + 2 {
+                            // Rounded canopy silhouette.
+                            let ex = dx as f32 / 2.4;
+                            let ey = (dy - trunk) as f32 / 2.2;
+                            if ex * ex + ey * ey > 1.15 {
                                 continue;
                             }
                             let i = (sy - dy) as usize * width + (x + dx) as usize;
@@ -948,8 +952,414 @@ impl Game {
     }
 }
 
-/// Software renderer used for headless demo frames and tests. The game client
-/// draws the same scene with the GPU; colors and lighting match.
+// ---------------------------------------------------------------------------
+// Software renderer.
+//
+// Visual language (all art original, generated procedurally in code):
+// 16x16 virtual pixels per tile, character two tiles tall, dark outlines on
+// exposed tile edges, autotile-style edge treatment from neighbours, rich
+// per-pixel texture detail inside every tile, parallax sky/hills, smooth
+// bilinear lighting, translucent water, animated sprites and particles,
+// hearts + hotbar HUD. The game client, demo GIF and tests all draw through
+// this one path, so what you see headlessly is what you play.
+// ---------------------------------------------------------------------------
+
+type Rgb = (u8, u8, u8);
+
+fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    let t = t.clamp(0.0, 1.0);
+    (
+        (a.0 as f32 + (b.0 as f32 - a.0 as f32) * t) as u8,
+        (a.1 as f32 + (b.1 as f32 - a.1 as f32) * t) as u8,
+        (a.2 as f32 + (b.2 as f32 - a.2 as f32) * t) as u8,
+    )
+}
+fn shade(c: Rgb, f: f32) -> Rgb {
+    (
+        (c.0 as f32 * f).min(255.0) as u8,
+        (c.1 as f32 * f).min(255.0) as u8,
+        (c.2 as f32 * f).min(255.0) as u8,
+    )
+}
+fn tint(c: Rgb, r: f32, g: f32, b: f32) -> Rgb {
+    (
+        (c.0 as f32 * r).min(255.0) as u8,
+        (c.1 as f32 * g).min(255.0) as u8,
+        (c.2 as f32 * b).min(255.0) as u8,
+    )
+}
+
+struct Canvas {
+    buf: Vec<u8>,
+    w: i32,
+    h: i32,
+    /// Output pixels per virtual (16-per-tile) pixel.
+    s: f32,
+}
+impl Canvas {
+    fn put(&mut self, x: i32, y: i32, c: Rgb) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let o = (y * self.w + x) as usize * 3;
+        self.buf[o] = c.0;
+        self.buf[o + 1] = c.1;
+        self.buf[o + 2] = c.2;
+    }
+    fn blend(&mut self, x: i32, y: i32, c: Rgb, a: f32) {
+        if x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let o = (y * self.w + x) as usize * 3;
+        let cur = (self.buf[o], self.buf[o + 1], self.buf[o + 2]);
+        let m = mix(cur, c, a);
+        self.buf[o] = m.0;
+        self.buf[o + 1] = m.1;
+        self.buf[o + 2] = m.2;
+    }
+    /// Fill a rectangle given in virtual pixels.
+    fn vrect(&mut self, vx: f32, vy: f32, vw: f32, vh: f32, c: Rgb) {
+        let x0 = (vx * self.s).round() as i32;
+        let y0 = (vy * self.s).round() as i32;
+        let x1 = ((vx + vw) * self.s).round() as i32;
+        let y1 = ((vy + vh) * self.s).round() as i32;
+        for y in y0..y1.max(y0 + 1) {
+            for x in x0..x1.max(x0 + 1) {
+                self.put(x, y, c);
+            }
+        }
+    }
+    fn vblend(&mut self, vx: f32, vy: f32, vw: f32, vh: f32, c: Rgb, a: f32) {
+        let x0 = (vx * self.s).round() as i32;
+        let y0 = (vy * self.s).round() as i32;
+        let x1 = ((vx + vw) * self.s).round() as i32;
+        let y1 = ((vy + vh) * self.s).round() as i32;
+        for y in y0..y1.max(y0 + 1) {
+            for x in x0..x1.max(x0 + 1) {
+                self.blend(x, y, c, a);
+            }
+        }
+    }
+    /// Filled ellipse in virtual pixels, with optional dark outline.
+    fn vellipse(&mut self, cx: f32, cy: f32, rx: f32, ry: f32, c: Rgb, outline: Option<Rgb>) {
+        let x0 = ((cx - rx - 1.0) * self.s).floor() as i32;
+        let x1 = ((cx + rx + 1.0) * self.s).ceil() as i32;
+        let y0 = ((cy - ry - 1.0) * self.s).floor() as i32;
+        let y1 = ((cy + ry + 1.0) * self.s).ceil() as i32;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let vx = x as f32 / self.s;
+                let vy = y as f32 / self.s;
+                let d = ((vx - cx) / rx).powi(2) + ((vy - cy) / ry).powi(2);
+                if d <= 1.0 {
+                    if d > 0.82 {
+                        if let Some(o) = outline {
+                            self.put(x, y, o);
+                            continue;
+                        }
+                    }
+                    self.put(x, y, c);
+                }
+            }
+        }
+    }
+    /// Thick line in virtual pixels.
+    fn vline(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, thick: f32, c: Rgb) {
+        let steps = ((x1 - x0).abs().max((y1 - y0).abs()) * 2.0).ceil() as i32;
+        for i in 0..=steps.max(1) {
+            let t = i as f32 / steps.max(1) as f32;
+            self.vrect(
+                x0 + (x1 - x0) * t - thick / 2.0,
+                y0 + (y1 - y0) * t - thick / 2.0,
+                thick,
+                thick,
+                c,
+            );
+        }
+    }
+}
+
+/// Deterministic per-virtual-pixel hash noise, 0..1.
+fn pnoise(seed: u64, x: i32, y: i32) -> f32 {
+    (hash2(seed, x, y) >> 40) as f32 / (1u64 << 24) as f32
+}
+
+/// One virtual pixel of a tile texture. Returns (color, alpha); alpha 0 means
+/// transparent (torch surround, leaf holes, rounded corners).
+#[allow(clippy::too_many_arguments)]
+fn tile_pixel(
+    tile: Tile,
+    u: i32,
+    v: i32,
+    wx: i32,
+    wy: i32,
+    seed: u64,
+    tick: u64,
+    exposed: [bool; 4], // up, down, left, right
+) -> (Rgb, f32) {
+    let gx = wx * 16 + u;
+    let gy = wy * 16 + v;
+    let n = pnoise(seed ^ 0x71E5, gx, gy);
+    let clump = pnoise(seed ^ 0xC10B, gx / 4, gy / 4);
+    let cell = pnoise(seed ^ 0xCE11, gx / 5, gy / 5);
+    // Rounded corners where two sides are exposed.
+    let corner_cut = (exposed[0] && exposed[2] && u + v < 2)
+        || (exposed[0] && exposed[3] && (15 - u) + v < 2)
+        || (exposed[1] && exposed[2] && u + (15 - v) < 2)
+        || (exposed[1] && exposed[3] && (15 - u) + (15 - v) < 2);
+    if corner_cut && tile.solid() {
+        return ((0, 0, 0), 0.0);
+    }
+    let dirt = |n: f32, clump: f32| -> Rgb {
+        let base = mix((122, 84, 55), (150, 108, 72), clump);
+        let mut c = shade(base, 0.88 + n * 0.26);
+        if n > 0.93 {
+            c = (168, 138, 104); // pebble
+        } else if n < 0.06 {
+            c = (92, 62, 40); // dark clod
+        }
+        c
+    };
+    let stone = |base_a: Rgb, base_b: Rgb, n: f32, cell: f32, gx: i32, gy: i32| -> Rgb {
+        let mut c = shade(mix(base_a, base_b, cell), 0.9 + n * 0.2);
+        // Cracks: thin dark polylines wandering through the tile.
+        if (gx + gy / 3).rem_euclid(23) == 0 || (gy - gx / 4).rem_euclid(29) == 0 {
+            c = shade(c, 0.68);
+        }
+        if n > 0.96 {
+            c = shade(c, 1.18);
+        }
+        c
+    };
+    let (mut c, a): (Rgb, f32) = match tile {
+        Tile::Air => ((0, 0, 0), 0.0),
+        Tile::Dirt => (dirt(n, clump), 1.0),
+        Tile::Grass => {
+            // Grass cap with hanging blades over a dirt body.
+            let blade = 5.0 + pnoise(seed ^ 0x6A55, gx, wy) * 4.0;
+            let side_blade = (exposed[2] && u < 2) || (exposed[3] && u > 13);
+            if exposed[0] && (v as f32) < blade || side_blade && v < 9 {
+                let g = mix((66, 168, 56), (128, 224, 88), n);
+                let g = if v == 0 { shade(g, 1.15) } else { g };
+                (shade(g, 0.85 + clump * 0.3), 1.0)
+            } else if !exposed[0] && v < 3 {
+                (shade(dirt(n, clump), 0.92), 1.0)
+            } else {
+                (dirt(n, clump), 1.0)
+            }
+        }
+        Tile::Stone => (
+            stone((112, 112, 124), (142, 142, 156), n, cell, gx, gy),
+            1.0,
+        ),
+        Tile::Deepstone => (stone((58, 56, 80), (84, 80, 110), n, cell, gx, gy), 1.0),
+        Tile::Bedrock => {
+            let blob = pnoise(seed ^ 0xBED, gx / 6, gy / 6);
+            (
+                shade(mix((38, 38, 46), (78, 78, 90), blob), 0.85 + n * 0.3),
+                1.0,
+            )
+        }
+        Tile::Sand => {
+            let ripple = ((gx + (gy as f32 * 0.6) as i32).rem_euclid(9)) as f32 / 9.0;
+            let mut c = mix((214, 196, 140), (238, 222, 172), ripple);
+            c = shade(c, 0.92 + n * 0.16);
+            if n > 0.95 {
+                c = (196, 172, 116);
+            }
+            (c, 1.0)
+        }
+        Tile::Wood => {
+            // Bark: vertical grain streaks + occasional knot.
+            let grain = pnoise(seed ^ 0xBAA4, gx / 2, wy);
+            let mut c = shade(mix((96, 68, 42), (128, 94, 58), grain), 0.88 + n * 0.24);
+            if (gx.rem_euclid(5)) == 0 {
+                c = shade(c, 0.72);
+            }
+            let knot = pnoise(seed ^ 0xC407, wx, wy);
+            if knot > 0.72 {
+                let d = ((u - 8) as f32).hypot((v - 8) as f32);
+                if d < 3.0 {
+                    c = shade(c, 0.75 + d * 0.08);
+                }
+            }
+            (c, 1.0)
+        }
+        Tile::Leaves => {
+            let ragged = (exposed[0] && v == 0)
+                || (exposed[1] && v == 15)
+                || (exposed[2] && u == 0)
+                || (exposed[3] && u == 15);
+            if n < 0.10 || (ragged && n < 0.45) {
+                ((0, 0, 0), 0.0) // holes show sky/wall behind
+            } else {
+                let cluster = pnoise(seed ^ 0x1EAF, gx / 4, gy / 4);
+                let mut c = mix((34, 104, 40), (86, 176, 66), cluster);
+                c = shade(c, 0.8 + n * 0.45);
+                if n > 0.94 {
+                    c = (140, 220, 100);
+                }
+                (c, 1.0)
+            }
+        }
+        Tile::Planks => {
+            let board = v / 4;
+            let tone = pnoise(seed ^ 0x91A4, wx, wy * 4 + board);
+            let mut c = shade(mix((164, 126, 80), (192, 152, 98), tone), 0.9 + n * 0.2);
+            if v % 4 == 3 {
+                c = shade(c, 0.62); // board seam
+            }
+            if (u == 2 || u == 13) && v % 4 == 1 {
+                c = (90, 78, 66); // nail
+            }
+            if (gy.rem_euclid(7)) == 0 && v % 4 != 3 {
+                c = shade(c, 0.88); // grain line
+            }
+            (c, 1.0)
+        }
+        Tile::Brick => {
+            let row = v / 4;
+            let offset = if row % 2 == 0 { 0 } else { 8 };
+            let mortar = v % 4 == 3 || (u + offset).rem_euclid(8) == 7;
+            if mortar {
+                (shade((178, 168, 154), 0.9 + n * 0.15), 1.0)
+            } else {
+                (
+                    shade(mix((150, 72, 60), (182, 96, 78), clump), 0.88 + n * 0.24),
+                    1.0,
+                )
+            }
+        }
+        Tile::Glass => {
+            let frame = u == 0 || v == 0 || u == 15 || v == 15;
+            if frame {
+                ((150, 180, 190), 1.0)
+            } else if (u + v).rem_euclid(11) < 2 {
+                ((235, 250, 255), 0.55) // diagonal shine
+            } else {
+                ((190, 225, 240), 0.22)
+            }
+        }
+        Tile::CopperOre | Tile::IronOre => {
+            let mut c = stone((112, 112, 124), (140, 140, 152), n, cell, gx, gy);
+            let nug = pnoise(seed ^ 0x09E5, gx / 3, gy / 3);
+            if nug > 0.78 {
+                c = if tile == Tile::CopperOre {
+                    mix((196, 110, 62), (232, 150, 92), n)
+                } else {
+                    mix((196, 178, 164), (230, 216, 200), n)
+                };
+                if n > 0.9 && (tick / 20 + gx as u64).rem_euclid(7) == 0 {
+                    c = (255, 255, 240); // sparkle
+                }
+            }
+            (c, 1.0)
+        }
+        Tile::Glowcrystal => {
+            let mut c = stone((52, 58, 84), (76, 84, 116), n, cell, gx, gy);
+            let shard = pnoise(seed ^ 0x6107, gx / 3, gy / 2);
+            if shard > 0.72 {
+                let pulse = 0.85 + 0.15 * ((tick as f32 * 0.08) + gx as f32).sin();
+                c = shade(mix((70, 200, 240), (170, 245, 255), n), pulse);
+            }
+            (c, 1.0)
+        }
+        Tile::Torch => {
+            // Stick + animated flame, transparent surround.
+            let flick = pnoise(seed ^ 0xF1A9, wx * 7 + (tick / 4) as i32, wy);
+            let flame_h = 5.0 + flick * 3.0;
+            let dx = (u - 8) as f32;
+            let dy = (v as f32) - (11.0 - flame_h);
+            if v >= 10 && (u == 7 || u == 8) {
+                (shade((110, 76, 44), 0.9 + n * 0.2), 1.0)
+            } else if dy >= 0.0 && dy < flame_h && dx.abs() < 3.2 - dy * 0.32 {
+                let core = 1.0 - (dx.abs() / 3.2);
+                let c = mix((240, 110, 30), (255, 220, 120), core);
+                (c, 0.95)
+            } else {
+                ((0, 0, 0), 0.0)
+            }
+        }
+    };
+    // Autotile edge treatment: dark outline on exposed sides, top highlight.
+    if tile.solid() && a > 0.5 {
+        let outline = (exposed[0] && v == 0)
+            || (exposed[1] && v == 15)
+            || (exposed[2] && u == 0)
+            || (exposed[3] && u == 15);
+        if outline {
+            c = shade(c, 0.58);
+        } else if exposed[0] && v == 1 && tile != Tile::Grass {
+            c = shade(c, 1.12);
+        } else if exposed[1] && v == 14 {
+            c = shade(c, 0.8);
+        }
+    }
+    (c, a)
+}
+
+/// Bilinear light sample at fractional tile coordinates, 0..1.
+fn sample_light(game: &Game, fx: f32, fy: f32) -> f32 {
+    let x = fx - 0.5;
+    let y = fy - 0.5;
+    let x0 = x.floor() as i32;
+    let y0 = y.floor() as i32;
+    let tx = x - x0 as f32;
+    let ty = y - y0 as f32;
+    let at = |xx: i32, yy: i32| -> f32 {
+        game.world
+            .idx(xx, yy)
+            .map(|i| game.world.light[i] as f32 / 15.0)
+            .unwrap_or(1.0)
+    };
+    let top = at(x0, y0) + (at(x0 + 1, y0) - at(x0, y0)) * tx;
+    let bot = at(x0, y0 + 1) + (at(x0 + 1, y0 + 1) - at(x0, y0 + 1)) * tx;
+    top + (bot - top) * ty
+}
+
+const DIGITS: [&str; 10] = [
+    "111101101101111",
+    "010110010010111",
+    "111001111100111",
+    "111001111001111",
+    "101101111001001",
+    "111100111001111",
+    "111100111101111",
+    "111001010010010",
+    "111101111101111",
+    "111101111001111",
+];
+
+fn draw_number(cv: &mut Canvas, mut x: f32, y: f32, mut value: u32, scale: f32, c: Rgb) {
+    let mut digits = Vec::new();
+    if value == 0 {
+        digits.push(0);
+    }
+    while value > 0 {
+        digits.push((value % 10) as usize);
+        value /= 10;
+    }
+    for d in digits.iter().rev() {
+        for (i, ch) in DIGITS[*d].chars().enumerate() {
+            if ch == '1' {
+                cv.vrect(
+                    x + (i % 3) as f32 * scale,
+                    y + (i / 3) as f32 * scale,
+                    scale,
+                    scale,
+                    c,
+                );
+            }
+        }
+        x += 4.0 * scale;
+    }
+}
+
+const HEART: [&str; 6] = [
+    ".XX.XX.", "XXXXXXX", "XXXXXXX", ".XXXXX.", "..XXX..", "...X...",
+];
+
+/// Software renderer used for the game client, headless demo frames and tests.
 pub fn render_rgb(
     game: &Game,
     cam_x: f32,
@@ -958,113 +1368,609 @@ pub fn render_rgb(
     view_h: usize,
     px_per_tile: usize,
 ) -> Vec<u8> {
-    let mut buf = vec![0u8; view_w * px_per_tile * view_h * px_per_tile * 3];
-    let stride = view_w * px_per_tile * 3;
-    let sky = game.sky_light() as f32 / 15.0;
-    for vy in 0..view_h {
-        for vx in 0..view_w {
-            let wx = cam_x.floor() as i32 + vx as i32;
-            let wy = cam_y.floor() as i32 + vy as i32;
+    let out_w = (view_w * px_per_tile) as i32;
+    let out_h = (view_h * px_per_tile) as i32;
+    let mut cv = Canvas {
+        buf: vec![0u8; (out_w * out_h * 3) as usize],
+        w: out_w,
+        h: out_h,
+        s: px_per_tile as f32 / 16.0,
+    };
+    let tod = game.time_of_day(); // 0 midnight, 0.5 noon
+    let sun_h = ((tod - 0.25) * std::f32::consts::TAU).sin(); // -1..1
+    let day = sun_h.clamp(0.0, 1.0);
+    let dusk = (1.0 - sun_h.abs()).powf(3.0) * if sun_h > -0.25 { 1.0 } else { 0.0 };
+    // Sky palettes: night, day, dusk tint.
+    let sky_top = mix(
+        mix((8, 12, 38), (52, 130, 225), day),
+        (70, 60, 130),
+        dusk * 0.55,
+    );
+    let sky_bot = mix(
+        mix((22, 30, 66), (168, 216, 248), day),
+        (250, 150, 80),
+        dusk * 0.75,
+    );
+    let horizon = {
+        let cx = (cam_x + view_w as f32 / 2.0).clamp(0.0, game.world.width as f32 - 1.0);
+        (game.world.surface[cx as usize] as f32 - cam_y) * 16.0
+    };
+    let sun_x = (tod - 0.25).rem_euclid(1.0) * (view_w as f32 * 16.0 + 160.0) - 80.0;
+    let sun_y = horizon - 40.0 - sun_h.max(-0.2) * (view_h as f32 * 9.0);
+    let moon_x = ((tod + 0.25).rem_euclid(1.0)) * (view_w as f32 * 16.0 + 160.0) - 80.0;
+    let moon_y = horizon - 40.0 + sun_h.min(0.2) * (view_h as f32 * 9.0);
+
+    for oy in 0..out_h {
+        for ox in 0..out_w {
+            // Virtual pixel coordinates (16 per tile).
+            let vx = ox as f32 / cv.s;
+            let vy = oy as f32 / cv.s;
+            let wxf = cam_x + vx / 16.0;
+            let wyf = cam_y + vy / 16.0;
+            let wx = wxf.floor() as i32;
+            let wy = wyf.floor() as i32;
+            let u = ((wxf - wx as f32) * 16.0).floor() as i32;
+            let v = ((wyf - wy as f32) * 16.0).floor() as i32;
             let tile = game.world.get(wx, wy);
-            let light = game
+            let surf = game
                 .world
-                .idx(wx, wy)
-                .map(|i| game.world.light[i])
-                .unwrap_or(15) as f32
-                / 15.0;
+                .surface
+                .get(wx.clamp(0, game.world.width as i32 - 1) as usize)
+                .copied()
+                .unwrap_or(0);
+            let depth = wy - surf;
+            // --- Background layer ---
+            let mut bg: Rgb;
+            if depth > 2 {
+                // Underground background wall: darker, desaturated masonry
+                // of dirt near surface, stone deeper down.
+                let gx = wx * 16 + u;
+                let gy = wy * 16 + v;
+                let n = pnoise(game.world.seed ^ 0xAA11, gx, gy);
+                let cell = pnoise(game.world.seed ^ 0xAA22, gx / 6, gy / 6);
+                bg = if depth < 26 {
+                    shade(mix((104, 82, 62), (128, 102, 76), cell), 0.85 + n * 0.25)
+                } else {
+                    shade(mix((66, 66, 86), (88, 88, 112), cell), 0.85 + n * 0.25)
+                };
+                if v == 15 {
+                    bg = shade(bg, 0.9);
+                }
+            } else {
+                // Sky gradient + stars + sun/moon + clouds + parallax hills.
+                let t = (vy / (view_h as f32 * 16.0)).clamp(0.0, 1.0);
+                bg = mix(sky_top, sky_bot, t);
+                if day < 0.25 {
+                    let star = pnoise(
+                        0x57A2,
+                        (vx + cam_x * 2.0) as i32 / 3,
+                        (vy + cam_y) as i32 / 3,
+                    );
+                    if star > 0.997 {
+                        bg = mix(bg, (240, 244, 255), (0.25 - day) * 3.0);
+                    }
+                }
+                let d_sun = (vx - sun_x).hypot(vy - sun_y);
+                if sun_h > -0.12 && d_sun < 90.0 {
+                    let glow = (1.0 - d_sun / 90.0).powf(2.0) * 0.55;
+                    bg = mix(bg, (255, 236, 170), glow);
+                    if d_sun < 22.0 {
+                        bg = mix((255, 214, 110), (255, 244, 200), 1.0 - d_sun / 22.0);
+                    }
+                }
+                let d_moon = (vx - moon_x).hypot(vy - moon_y);
+                if sun_h < 0.12 && d_moon < 16.0 {
+                    let bite = (vx - moon_x - 7.0).hypot(vy - moon_y + 3.0);
+                    bg = if bite < 13.0 {
+                        mix(bg, (200, 210, 230), 0.25)
+                    } else {
+                        (226, 232, 244)
+                    };
+                }
+                // Clouds: two parallax layers of fbm blobs.
+                for (par, thresh, alpha, drift) in [
+                    (0.15f32, 0.62f32, 0.5f32, 0.004f32),
+                    (0.3, 0.66, 0.75, 0.008),
+                ] {
+                    let cxp = (cam_x * 16.0 * par + vx) / 90.0 + game.tick as f32 * drift;
+                    let cyp = (cam_y * 16.0 * par * 0.4 + vy) / 34.0;
+                    let cl = fbm(game.world.seed ^ 0xC10D, cxp, cyp, 3);
+                    if cl > thresh && vy < horizon - 30.0 {
+                        let a = ((cl - thresh) * 4.0).clamp(0.0, 1.0) * alpha;
+                        let cloud_c = mix(
+                            mix((40, 48, 84), (255, 255, 255), day),
+                            (255, 190, 150),
+                            dusk * 0.6,
+                        );
+                        bg = mix(bg, cloud_c, a);
+                    }
+                }
+                // Parallax hill + treeline silhouettes.
+                for (par, amp, base_off, col_day, col_night) in [
+                    (0.35f32, 90.0f32, 6.0f32, (96, 150, 120), (18, 30, 44)),
+                    (0.55, 60.0, 2.0, (62, 128, 74), (12, 24, 34)),
+                ] {
+                    let hx = cam_x * par + vx / 16.0;
+                    let hill = fbm(game.world.seed ^ 0x4111, hx * 0.045, par * 10.0, 3);
+                    let top = horizon - base_off - hill * amp;
+                    if vy > top {
+                        let mut c = mix(col_night, col_day, day);
+                        c = mix(c, (190, 110, 90), dusk * 0.35);
+                        // Treeline bumps on the near layer.
+                        if par > 0.5 {
+                            // Pine silhouettes along the near ridge.
+                            let col = (hx * 16.0) as i32;
+                            let tree = pnoise(0x72EE, col / 26, 3);
+                            if tree > 0.45 {
+                                let local = (col.rem_euclid(26) - 13).abs() as f32;
+                                let pine_top = top - 26.0 + local * 1.7;
+                                if vy > pine_top && vy < top + 4.0 {
+                                    c = shade(c, 0.78);
+                                }
+                            }
+                        }
+                        bg = c;
+                    }
+                }
+            }
+            // --- Foreground tile ---
+            let light = sample_light(game, wxf, wyf);
+            let shade_f = 0.42 + 0.58 * light.powf(0.75);
+            let mut px = bg;
+            if tile != Tile::Air {
+                let exposed = [
+                    !game.world.get(wx, wy - 1).solid(),
+                    !game.world.get(wx, wy + 1).solid(),
+                    !game.world.get(wx - 1, wy).solid(),
+                    !game.world.get(wx + 1, wy).solid(),
+                ];
+                let (tc, ta) = tile_pixel(tile, u, v, wx, wy, game.world.seed, game.tick, exposed);
+                if ta > 0.0 {
+                    // Warm underground tint, cool moonlight at night surface.
+                    let lit = if depth > 2 {
+                        tint(shade(tc, shade_f), 1.04, 0.98, 0.9)
+                    } else {
+                        shade(tc, shade_f.max(day * 0.92 + 0.18))
+                    };
+                    px = mix(bg, lit, ta);
+                } else if depth <= 2 {
+                    px = bg;
+                } else {
+                    px = shade(bg, shade_f);
+                }
+            } else if depth > 2 {
+                px = shade(bg, shade_f);
+            }
+            // Torch / crystal glow halo.
+            if tile.light_emission() > 0 {
+                px = mix(px, (255, 200, 110), 0.25);
+            }
+            // --- Water ---
             let water = game
                 .world
                 .idx(wx, wy)
                 .map(|i| game.world.water[i])
                 .unwrap_or(0);
-            let (mut r, mut g, mut b);
-            if tile == Tile::Air {
-                let depth = (wy
-                    - game
-                        .world
-                        .surface
-                        .get(wx.clamp(0, game.world.width as i32 - 1) as usize)
-                        .copied()
-                        .unwrap_or(0))
-                .max(0) as f32;
-                let cave = (1.0 - (depth / 60.0)).clamp(0.08, 1.0);
-                r = (110.0 * sky * cave) as u8;
-                g = (175.0 * sky * cave) as u8;
-                b = (235.0 * sky * cave) as u8;
-                if depth > 0.0 {
-                    let l = light.max(0.05);
-                    r = (40.0 * l) as u8;
-                    g = (34.0 * l) as u8;
-                    b = (48.0 * l) as u8;
-                }
-            } else {
-                let (cr, cg, cb) = tile.color();
-                let var = 0.88 + ((hash2(game.world.seed, wx, wy) % 25) as f32) / 100.0;
-                let l = (0.22 + light * 0.92) * var;
-                r = (cr as f32 * l).min(255.0) as u8;
-                g = (cg as f32 * l).min(255.0) as u8;
-                b = (cb as f32 * l).min(255.0) as u8;
-            }
-            if water > 0 && tile == Tile::Air {
-                let a = water as f32 / 8.0 * 0.65;
-                r = (r as f32 * (1.0 - a) + 30.0 * a) as u8;
-                g = (g as f32 * (1.0 - a) + 90.0 * a) as u8;
-                b = (b as f32 * (1.0 - a) + 220.0 * a) as u8;
-            }
-            for py in 0..px_per_tile {
-                for px in 0..px_per_tile {
-                    let edge = px == 0 || py == 0;
-                    let shade = if edge && tile.solid() { 0.82 } else { 1.0 };
-                    let o = (vy * px_per_tile + py) * stride + (vx * px_per_tile + px) * 3;
-                    buf[o] = (r as f32 * shade) as u8;
-                    buf[o + 1] = (g as f32 * shade) as u8;
-                    buf[o + 2] = (b as f32 * shade) as u8;
+            if water > 0 && !tile.solid() {
+                let level_px = water as f32 * 2.0;
+                let wave = ((vx * 0.35) + game.tick as f32 * 0.12).sin() * 1.2;
+                let top = 16.0 - level_px + wave;
+                if v as f32 >= top {
+                    let deep = ((v as f32 - top) / 16.0).clamp(0.0, 1.0);
+                    let wc = mix((70, 160, 235), (24, 84, 180), deep);
+                    let a = 0.5 + deep * 0.25;
+                    px = mix(px, shade(wc, shade_f.max(0.35)), a);
+                    if v as f32 - top < 1.5 {
+                        px = mix(px, (210, 240, 255), 0.75); // surface line
+                    } else if pnoise(0xB0BB, wx * 16 + u, wy * 16 + v - (game.tick / 9) as i32)
+                        > 0.995
+                    {
+                        px = mix(px, (230, 250, 255), 0.6); // bubble
+                    }
                 }
             }
+            cv.put(ox, oy, px);
         }
     }
-    // Entities as simple sprites.
-    let draw_body = |buf: &mut Vec<u8>, body: &Body, color: (u8, u8, u8)| {
-        let x0 = ((body.x - cam_x) * px_per_tile as f32) as i32;
-        let y0 = ((body.y - cam_y) * px_per_tile as f32) as i32;
-        let w = (body.w * px_per_tile as f32) as i32;
-        let h = (body.h * px_per_tile as f32) as i32;
-        for y in y0..y0 + h {
-            for x in x0..x0 + w {
-                if x < 0
-                    || y < 0
-                    || x as usize >= view_w * px_per_tile
-                    || y as usize >= view_h * px_per_tile
-                {
-                    continue;
-                }
-                let o = y as usize * stride + x as usize * 3;
-                buf[o] = color.0;
-                buf[o + 1] = color.1;
-                buf[o + 2] = color.2;
-            }
-        }
-    };
+
+    // --- Entities (virtual-pixel sprites, 16px per tile) ---
+    let to_vx = |wx: f32| (wx - cam_x) * 16.0;
+    let to_vy = |wy: f32| (wy - cam_y) * 16.0;
+    let outline = (28, 24, 34);
+
+    // Drops: mini tile icon, bobbing, outlined.
     for d in &game.drops {
-        draw_body(&mut buf, &d.body, d.tile.color());
+        let bob = (game.tick as f32 * 0.1 + d.body.x * 3.0).sin() * 1.5;
+        let x = to_vx(d.body.x) + 2.0;
+        let y = to_vy(d.body.y) + 2.0 + bob;
+        cv.vrect(x - 1.0, y - 1.0, 10.0, 10.0, outline);
+        for vv in 0..8 {
+            for uu in 0..8 {
+                let (tc, ta) = tile_pixel(
+                    d.tile,
+                    uu * 2,
+                    vv * 2,
+                    d.body.x as i32,
+                    d.body.y as i32,
+                    game.world.seed,
+                    game.tick,
+                    [true, true, true, true],
+                );
+                if ta > 0.0 {
+                    cv.vrect(x + uu as f32, y + vv as f32, 1.0, 1.0, tc);
+                }
+            }
+        }
     }
+
+    // Enemies.
     for e in &game.enemies {
-        let c = match e.kind {
-            EnemyKind::Mireling => (90, 210, 110),
-            EnemyKind::Cavebat => (150, 110, 220),
-            EnemyKind::Brambleboar => (150, 90, 60),
-        };
-        draw_body(&mut buf, &e.body, c);
+        let cx = to_vx(e.body.x + e.body.w / 2.0);
+        let cy = to_vy(e.body.y + e.body.h / 2.0);
+        let dir = if game.player.x >= e.body.x { 1.0 } else { -1.0 };
+        match e.kind {
+            EnemyKind::Mireling => {
+                // Slime dome with squash-and-stretch hop.
+                let squash = if e.body.on_ground {
+                    1.0 + (e.phase * 9.0).sin() * 0.12
+                } else {
+                    0.88
+                };
+                let rx = 8.0 * squash;
+                let ry = 6.5 / squash;
+                let base_y = to_vy(e.body.y + e.body.h);
+                cv.vellipse(cx, base_y - ry, rx, ry, (86, 205, 110), Some((30, 110, 55)));
+                cv.vellipse(cx - 3.0, base_y - ry - 2.0, 3.0, 2.0, (170, 245, 185), None);
+                for s in [-1.0f32, 1.0] {
+                    cv.vrect(
+                        cx + dir * 2.0 + s * 3.0 - 1.0,
+                        base_y - ry - 1.0,
+                        2.0,
+                        3.0,
+                        (20, 40, 26),
+                    );
+                    cv.vrect(
+                        cx + dir * 2.0 + s * 3.0,
+                        base_y - ry - 1.0,
+                        1.0,
+                        1.0,
+                        (255, 255, 255),
+                    );
+                }
+            }
+            EnemyKind::Cavebat => {
+                let flap = (e.phase * 14.0).sin();
+                let wing_y = cy - 2.0 - flap * 5.0;
+                for s in [-1.0f32, 1.0] {
+                    // Wing: stepped membrane.
+                    for i in 0..9 {
+                        let wxp = cx + s * (3.0 + i as f32);
+                        let wyp = cy - 1.0 + (wing_y - cy) * (i as f32 / 9.0);
+                        cv.vrect(wxp, wyp, 1.6, 4.5 - i as f32 * 0.32, (122, 92, 178));
+                    }
+                }
+                cv.vellipse(cx, cy, 5.0, 4.2, (150, 116, 214), Some((70, 50, 110)));
+                for s in [-1.0f32, 1.0] {
+                    cv.vrect(cx + s * 3.0 - 0.8, cy - 7.0, 1.8, 3.4, (150, 116, 214)); // ears
+                    cv.vrect(
+                        cx + dir * 1.5 + s * 2.2 - 0.8,
+                        cy - 1.6,
+                        1.8,
+                        1.8,
+                        (255, 80, 80),
+                    );
+                }
+                cv.vrect(cx + dir * 2.0 - 1.0, cy + 1.8, 2.0, 1.6, (245, 245, 255));
+                // fangs
+            }
+            EnemyKind::Brambleboar => {
+                let trot = if e.body.on_ground {
+                    (e.phase * 11.0).sin() * 2.0
+                } else {
+                    0.0
+                };
+                let base_y = to_vy(e.body.y + e.body.h);
+                for (i, lx) in [-7.0f32, -3.0, 4.0, 8.0].iter().enumerate() {
+                    let lift = if i % 2 == 0 {
+                        trot.abs()
+                    } else {
+                        (-trot).abs()
+                    };
+                    cv.vrect(cx + lx, base_y - 5.0 - lift, 2.6, 5.0, (104, 66, 44));
+                }
+                cv.vellipse(cx, cy - 1.0, 11.0, 6.5, (146, 92, 60), Some((84, 50, 32)));
+                // Bristle ridge.
+                for i in 0..10 {
+                    let bx = cx - 9.0 + i as f32 * 1.9;
+                    let by = cy - 7.2 + (i as f32 - 4.5).abs() * 0.35;
+                    cv.vrect(bx, by - 2.4, 1.4, 3.0, (70, 96, 48));
+                }
+                // Head, snout, tusk, eye.
+                let hx = cx + dir * 10.0;
+                cv.vellipse(hx, cy, 5.0, 4.6, (158, 102, 68), Some((84, 50, 32)));
+                cv.vellipse(hx + dir * 4.0, cy + 1.4, 2.6, 2.2, (196, 140, 120), None);
+                cv.vline(
+                    hx + dir * 3.0,
+                    cy + 3.4,
+                    hx + dir * 6.4,
+                    cy - 0.6,
+                    1.6,
+                    (245, 240, 220),
+                );
+                cv.vrect(hx + dir * 1.0 - 1.0, cy - 2.6, 2.0, 2.0, (24, 18, 16));
+            }
+        }
     }
-    draw_body(&mut buf, &game.player, (45, 45, 90));
-    let mut torso = game.player;
-    torso.y += 0.5;
-    torso.h = 0.7;
-    draw_body(&mut buf, &torso, (60, 110, 220));
-    let mut head = game.player;
-    head.h = 0.5;
-    draw_body(&mut buf, &head, (240, 200, 160));
-    buf
+
+    // Player: two tiles tall, walk cycle, swing animation.
+    {
+        let p = &game.player;
+        let cx = to_vx(p.x + p.w / 2.0);
+        let feet = to_vy(p.y + p.h);
+        let moving = p.vx.abs() > 0.4 && p.on_ground;
+        let facing = if let Some((tx, _)) = game.dig_target {
+            if (tx as f32) >= p.x {
+                1.0
+            } else {
+                -1.0
+            }
+        } else if p.vx < -0.1 {
+            -1.0
+        } else {
+            1.0
+        };
+        let walk = if moving {
+            (game.tick as f32 * 0.32).sin()
+        } else {
+            0.0
+        };
+        let bob = if moving { walk.abs() * -1.2 } else { 0.0 };
+        let skin = (242, 196, 156);
+        let hair = (74, 48, 30);
+        let shirt = (52, 116, 208);
+        let pants = (54, 62, 96);
+        let shoes = (70, 48, 34);
+        // Legs (walk cycle) + shoes.
+        for s in [-1.0f32, 1.0] {
+            let swing = walk * s * 3.4;
+            let lift = if moving && walk * s > 0.0 {
+                walk.abs() * 2.0
+            } else {
+                0.0
+            };
+            cv.vrect(
+                cx + s * 2.6 - 1.8 + swing * 0.5,
+                feet - 11.0,
+                3.6,
+                9.0 - lift,
+                pants,
+            );
+            cv.vrect(
+                cx + s * 2.6 - 2.0 + swing * 0.5 + facing * 0.8,
+                feet - 2.6 - lift,
+                4.4,
+                2.6,
+                shoes,
+            );
+        }
+        // Torso.
+        cv.vrect(cx - 4.6, feet - 21.0 + bob, 9.2, 10.5, outline);
+        cv.vrect(cx - 4.0, feet - 20.4 + bob, 8.0, 9.4, shirt);
+        cv.vrect(cx - 4.0, feet - 13.0 + bob, 8.0, 1.8, shade(shirt, 0.7)); // belt line
+                                                                            // Back arm.
+        let arm_swing = -walk * 2.6;
+        cv.vrect(
+            cx - facing * 5.6 - 1.4,
+            feet - 20.0 + bob + arm_swing * 0.4,
+            3.0,
+            8.0,
+            shade(shirt, 0.8),
+        );
+        cv.vrect(
+            cx - facing * 5.6 - 1.4,
+            feet - 12.6 + bob + arm_swing * 0.4,
+            3.0,
+            2.6,
+            skin,
+        );
+        // Head: hair, face, eye.
+        let hy = feet - 30.0 + bob;
+        cv.vrect(cx - 4.6, hy - 0.6, 9.2, 9.6, outline);
+        cv.vrect(cx - 4.0, hy, 8.0, 8.4, skin);
+        cv.vrect(cx - 4.0, hy, 8.0, 3.2, hair);
+        cv.vrect(
+            cx - facing * 4.0 - if facing > 0.0 { 0.0 } else { 2.4 },
+            hy,
+            2.4,
+            6.0,
+            hair,
+        );
+        cv.vrect(cx + facing * 2.2 - 0.8, hy + 4.2, 1.7, 2.2, (30, 26, 30)); // eye
+        cv.vrect(cx + facing * 2.2 - 0.8, hy + 4.2, 0.8, 0.8, (255, 255, 255));
+        // Front arm + tool swing when digging/attacking.
+        let swinging = game.dig_target.is_some() || game.attack_cooldown > 0.12;
+        let swing_phase = if swinging {
+            (game.tick as f32 * 0.55).sin()
+        } else {
+            0.0
+        };
+        let hand_x = cx + facing * (5.4 + swing_phase * 2.4);
+        let hand_y = feet - 13.5 + bob - swing_phase.max(0.0) * 4.0;
+        cv.vline(
+            cx + facing * 3.6,
+            feet - 19.5 + bob,
+            hand_x,
+            hand_y,
+            3.0,
+            shirt,
+        );
+        cv.vrect(hand_x - 1.4, hand_y - 1.4, 2.8, 2.8, skin);
+        if swinging {
+            // Pickaxe: handle + curved head, rotated by swing phase.
+            let ang = -0.9 + swing_phase * 1.1;
+            let tip_x = hand_x + facing * ang.cos() * 11.0;
+            let tip_y = hand_y + ang.sin() * 11.0 - 3.0;
+            cv.vline(hand_x, hand_y, tip_x, tip_y, 2.0, (128, 90, 54));
+            cv.vline(
+                tip_x - facing * 4.6,
+                tip_y - 2.6,
+                tip_x + facing * 4.6,
+                tip_y + 2.2,
+                2.4,
+                (176, 182, 194),
+            );
+            // Dig debris particles at the target tile.
+            if let Some((tx, ty)) = game.dig_target {
+                let tile = game.world.get(tx, ty);
+                let (dc, _) = tile_pixel(tile, 8, 8, tx, ty, game.world.seed, game.tick, [true; 4]);
+                for i in 0..7 {
+                    let seed = game.tick / 3 * 17 + i * 31;
+                    let a = pnoise(seed, tx, ty) * std::f32::consts::TAU;
+                    let r = pnoise(seed ^ 9, tx, ty) * 9.0;
+                    cv.vrect(
+                        to_vx(tx as f32 + 0.5) + a.cos() * r - 1.0,
+                        to_vy(ty as f32 + 0.5) + a.sin() * r - 1.0,
+                        2.0,
+                        2.0,
+                        dc,
+                    );
+                }
+            }
+        }
+    }
+
+    // Torch embers + night fireflies (deterministic from tick).
+    {
+        let x0 = cam_x.floor() as i32;
+        let y0 = cam_y.floor() as i32;
+        for ty in y0..y0 + view_h as i32 {
+            for tx in x0..x0 + view_w as i32 {
+                if game.world.get(tx, ty) == Tile::Torch {
+                    for i in 0..3 {
+                        let ph = (game.tick as f32 * 0.05
+                            + i as f32 * 0.37
+                            + pnoise(0xE9BE, tx, ty) * 6.0)
+                            .rem_euclid(1.0);
+                        let ex = to_vx(tx as f32 + 0.5) + ((ph * 9.0 + i as f32 * 2.1).sin() * 3.0);
+                        let ey = to_vy(ty as f32 + 0.35) - ph * 13.0;
+                        cv.vblend(ex, ey, 1.6, 1.6, (255, 190, 90), 0.85 * (1.0 - ph));
+                    }
+                }
+            }
+        }
+        if day < 0.3 {
+            for i in 0..26 {
+                let fx = pnoise(0xF17E, i, 1) * view_w as f32 * 16.0
+                    + (game.tick as f32 * 0.11 + i as f32).sin() * 12.0;
+                let fy = horizon - 10.0 - pnoise(0xF17E, i, 2) * 90.0
+                    + (game.tick as f32 * 0.07 + i as f32 * 1.7).cos() * 8.0;
+                let tw = 0.5 + 0.5 * (game.tick as f32 * 0.09 + i as f32 * 2.3).sin();
+                if fy > 0.0 {
+                    cv.vblend(fx, fy, 2.0, 2.0, (255, 240, 150), tw * 0.8);
+                }
+            }
+        }
+    }
+
+    // --- HUD: hotbar top-left, hearts top-right ---
+    {
+        let slot = 40.0f32;
+        for i in 0..10 {
+            let x = 12.0 + i as f32 * (slot + 5.0);
+            let y = 12.0;
+            cv.vblend(x, y, slot, slot, (24, 34, 58), 0.72);
+            let border = if i == game.inventory.selected {
+                (255, 214, 80)
+            } else {
+                (110, 130, 165)
+            };
+            cv.vrect(x, y, slot, 2.4, border);
+            cv.vrect(x, y + slot - 2.4, slot, 2.4, border);
+            cv.vrect(x, y, 2.4, slot, border);
+            cv.vrect(x + slot - 2.4, y, 2.4, slot, border);
+            if let Some((tile, count)) = game.inventory.slots[i] {
+                for vv in 0..16 {
+                    for uu in 0..16 {
+                        let (tc, ta) = tile_pixel(
+                            tile,
+                            uu,
+                            vv,
+                            i as i32 * 3,
+                            7,
+                            game.world.seed,
+                            game.tick,
+                            [true, true, true, true],
+                        );
+                        if ta > 0.0 {
+                            cv.vblend(
+                                x + 8.0 + uu as f32 * 1.5,
+                                y + 6.0 + vv as f32 * 1.5,
+                                1.6,
+                                1.6,
+                                tc,
+                                ta,
+                            );
+                        }
+                    }
+                }
+                // Count with dark shadow, bottom-right of slot.
+                let digits = format!("{count}").len() as f32;
+                let nx = x + slot - 4.0 - digits * 8.0;
+                draw_number(
+                    &mut cv,
+                    nx + 1.2,
+                    y + slot - 12.0 + 1.2,
+                    count,
+                    2.0,
+                    (10, 10, 16),
+                );
+                draw_number(&mut cv, nx, y + slot - 12.0, count, 2.0, (255, 255, 255));
+            }
+            // Slot number, top-left tiny.
+            draw_number(
+                &mut cv,
+                x + 4.0,
+                y + 4.0,
+                ((i + 1) % 10) as u32,
+                1.4,
+                (190, 205, 230),
+            );
+        }
+        // Hearts: 10 hearts, 20 hp each at 200 max scale.
+        let hearts = 10;
+        let per = game.max_hp as f32 / hearts as f32;
+        for i in 0..hearts {
+            let fill = ((game.hp as f32 - i as f32 * per) / per).clamp(0.0, 1.0);
+            let hx = view_w as f32 * 16.0 - 16.0 - (hearts - i) as f32 * 24.0;
+            let hy = 14.0;
+            for (row, line) in HEART.iter().enumerate() {
+                for (col, ch) in line.chars().enumerate() {
+                    if ch != 'X' {
+                        continue;
+                    }
+                    let frac = col as f32 / 7.0;
+                    let c = if fill > frac + 0.08 {
+                        if row < 2 && col < 3 {
+                            (255, 130, 140)
+                        } else {
+                            (232, 48, 64)
+                        }
+                    } else {
+                        (74, 44, 58)
+                    };
+                    cv.vrect(
+                        hx + col as f32 * 3.0 - 1.0,
+                        hy + row as f32 * 3.0 - 1.0,
+                        4.0,
+                        4.0,
+                        (30, 16, 24),
+                    );
+                    cv.vrect(hx + col as f32 * 3.0, hy + row as f32 * 3.0, 3.0, 3.0, c);
+                }
+            }
+        }
+    }
+    cv.buf
 }
 
 #[cfg(test)]
