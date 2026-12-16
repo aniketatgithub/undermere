@@ -155,3 +155,61 @@ Perf truth: run 2's ~6.3ms render was same-scene cached. Moving camera
 measured 7.9ms before this pass, 6.7ms after (minimap included); first
 render of a new scene 9-44ms while caches warm. Sim step 500 enemies
 0.21ms. Client frame budget is met in steady state, not on scene cuts.
+
+## Run 4 — 2026-12-16 (v0.6.0, 6dcc51e; HEAD moved v0.5.0 -> v0.6.0 mid-run)
+
+Method: `cargo test --release -p undermere-core` (31/31 pass) +
+`qa_scenes` re-rendered twice (at cc36c99 and 6dcc51e). All six scenes
+are **pixel-identical** to the committed `docs/qa/*.png` (0.0% pixels
+changed, mean abs diff 0.0) — v0.6.0 crafting added no visual change to
+these scenes, and there is no visual regression. Scenes inspected
+visually; palette/luminance sampled from our own renders only.
+
+Perf: render 1280x720 steady 7.7ms/frame (first scene 34.7ms cold,
+others 8.8-13.6ms), sim step 500 enemies 0.195ms/step. Distinct colors
+3,555 (combat dusk) to 13,443 (building). Water settle: 141 cells.
+
+### Scores /100 (unchanged build => unchanged scores, re-verified)
+
+| Category | Run 3 | Run 4 | Evidence |
+|---|---|---|---|
+| Tiles | 66 | 66 | Dirt/stone readable; hard horizontal strata, diagonal stone grid remains |
+| Autotile | 60 | 58 | Correction: run 3 claimed canopies connect to trunks — scene 01 shows bare poles ending below floating canopies |
+| Sprites/animation | 55 | 55 | Player ~1.5 tiles, flat blue; enemies <1 tile blobs at dusk (scene 05) |
+| Lighting | 64 | 64 | Cave near-black (69% px lum<18), warm pools; noon surface still 18.5% near-black void |
+| Parallax | 58 | 58 | Flat green band, identical pine triangles, hard horizon |
+| Water | 68 | 66 | One body, no stripes; but lake is a rectangular tank with vertical walls (scene 04) |
+| HUD | 72 | 68 | Minimap is a mostly-empty dark slab ~18% frame width; counts overlap icons |
+| Grading | 72 | 72 | Noon/dusk/midnight/cave palettes all read correctly |
+| Particles | 52 | 52 | Ambient leaves/dust/embers; no combat hit feedback in stills |
+| UI text | — | 50 | Slot/count digits tiny, counts over icons, no shadow |
+| **Overall** | **63** | **63** | No jump, no regression; fidelity bottleneck is sprite/tree/HUD art, not systems |
+
+### Top 5 pixel gaps (filed, label visual-qa)
+
+1. #11 Tree trunks end below floating rectangular canopies — taper +
+   branches into canopy, ellipse-cluster silhouette, 3-5px leaf clusters.
+2. #12 Noon frame 18.5% near-black, hard strata bands, stone diagonal
+   grid — gentler subsurface decay, dithered strata, grid-free walls.
+3. #13 Player/enemies too small/flat, no combat feedback — 2.2-tile
+   player, silhouette-first enemies >=1.2 tiles, hit flash/particles/numbers.
+4. #14 Minimap empty dark slab + hotbar counts overlap icons — <=12%
+   width, alpha 0.55, counts bottom-right with shadow.
+5. #15 Flat parallax band/identical pines; water rectangular tank —
+   varied treeline, broken horizon, shore blend, animated surface.
+
+### README assets
+
+`docs/screenshot.png` is byte-identical to current scene 01 render;
+`docs/demo.gif` (560x315, 62 frames) committed at v0.5.0 and scenes are
+unchanged at v0.6.0, so both match the current build — no refresh
+needed. README text still headlines "What is in v0.3" (stale vs v0.6.0;
+games-loop to update).
+
+### Duskswarm (secondary)
+
+Visual score ~58/100 per its QA.md (v0.2.0). Its `docs/demo.gif` is
+from v0.2.0 (20:36Z) while HEAD is v0.3.0 boss waves/chests — GIF is
+stale and does not show boss/chest visuals; refresh on next duskswarm
+pass. No legal-risk issues in either repo: all art original procedural,
+comparison by measurement/description only.
