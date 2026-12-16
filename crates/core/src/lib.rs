@@ -2418,8 +2418,8 @@ pub fn render_rgb(
         let mut hill_shades = [[(0u8, 0u8, 0u8); 16]; 2];
         let mut pine_col = [(0u8, 0u8, 0u8); 2];
         for layer in 0..2 {
-            for i in 0..16 {
-                hill_shades[layer][i] = shade(hill_col[layer], 1.0 - (i as f32 / 15.0) * 0.2);
+            for (i, slot) in hill_shades[layer].iter_mut().enumerate() {
+                *slot = shade(hill_col[layer], 1.0 - (i as f32 / 15.0) * 0.2);
             }
             pine_col[layer] = shade(hill_col[layer], if layer == 0 { 0.78 } else { 0.72 });
         }
