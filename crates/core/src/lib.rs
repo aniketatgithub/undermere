@@ -1096,6 +1096,7 @@ impl Game {
                         self.drops.push(Drop {
                             tile: drop_tile,
                             body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
+                            count: 1,
                         });
                     }
                     self.world.recompute_light(self.sky_light());
@@ -1167,8 +1168,10 @@ impl Game {
         }
         // Placing a background wall (selected block must map to a wall).
         if let Some((tx, ty)) = input.place_wall {
-            if self.place_timer <= 0.0 && self.in_reach(tx, ty)
-                && self.world.get_wall(tx, ty) == Wall::None {
+            if self.place_timer <= 0.0
+                && self.in_reach(tx, ty)
+                && self.world.get_wall(tx, ty) == Wall::None
+            {
                 if let Some((tile, _)) = self.inventory.slots[self.inventory.selected] {
                     if let Some(wall) = Wall::from_tile(tile) {
                         if self.inventory.take_selected().is_some() {

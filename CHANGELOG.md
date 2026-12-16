@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0 - 2026-12-16
+- Gameplay fidelity pass (see GAMEPLAY_QA.md): 22 bugs fixed. Run 11
+  tiles/s with acceleration/friction, ~5.8-tile variable jump with coyote
+  + input buffer, 1-tile auto step-up, substepped physics (no tunneling),
+  swimming + breath/drowning, swing-synced mining at reach 5, rate-limited
+  placing that needs an adjacent tile, aim-arc combat with persistent
+  knockback, AABB contact damage with i-frames, fall damage past 25 tiles,
+  sand gravity, safe respawn, enemy despawn/caps, inventory 999-cap split
+  and no item deletion on full inventory, full-game UNDG1 save (player,
+  inventory, hp, tick), smooth camera with lookahead and hurt shake.
+
 ## 0.3.0 - 2026-12-16
 - Visual QA fixes (issues #4-#9): render perf 273ms -> ~6.3ms/frame at
   1280x720 (virtual-resolution render + nearest upscale, persistent tile
