@@ -13,8 +13,19 @@ use std::collections::VecDeque;
 
 /// Tiles are addressed in tile units; entities use fractional tile units.
 pub const TILE: f32 = 1.0;
-pub const GRAVITY: f32 = 38.0;
-pub const MAX_FALL: f32 = 22.0;
+pub const GRAVITY: f32 = 34.0;
+pub const MAX_FALL: f32 = 30.0;
+/// Genre-standard feel constants (public documented measurements, original code).
+/// Tiles are ~2 ft, so 11 tiles/s is about 15 mph.
+pub const RUN_SPEED: f32 = 11.0;
+pub const GROUND_ACCEL: f32 = 90.0;
+pub const AIR_ACCEL: f32 = 55.0;
+pub const GROUND_FRICTION: f32 = 85.0;
+pub const JUMP_VELOCITY: f32 = 19.8; // ~5.8 tile jump at GRAVITY
+pub const REACH: f32 = 5.0;
+pub const SWING_TIME: f32 = 0.22;
+pub const PLACE_TIME: f32 = 0.12;
+pub const BREATH_SECONDS: f32 = 20.0;
 pub const DAY_LENGTH_TICKS: u64 = 60 * 60 * 8; // 8 minutes at 60 tps
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
@@ -266,8 +277,32 @@ impl World {
         self.get(x, y).solid()
     }
     pub fn spawn(&self) -> (f32, f32) {
-        let x = (self.width / 2) as i32;
-        (x as f32 + 0.5, self.surface[x as usize] as f32 - 2.0)
+        // Nearest column to centre with real ground (not canopy/water) and
+        // two clear tiles above it, so respawn never drops the player
+        // through a tree or into a lake.
+        let cx = (self.width / 2) as i32;
+        for d in 0..self.width as i32 {
+            for x in [cx + d, cx - d] {
+                if x < 1 || x as usize + 1 >= self.width {
+                    continue;
+                }
+                let gy = self.surface[x as usize];
+                let ground = self.get(x, gy);
+                if matches!(ground, Tile::Grass | Tile::Dirt | Tile::Stone | Tile::Sand)
+                    && self.get(x, gy - 1) == Tile::Air
+                    && self.get(x, gy - 2) == Tile::Air
+                    && self
+                        .water
+                        .get(((gy - 1) as usize) * self.width + x as usize)
+                        .copied()
+                        .unwrap_or(0)
+                        == 0
+                {
+                    return (x as f32 + 0.5, gy as f32 - 1.8);
+                }
+            }
+        }
+        (cx as f32 + 0.5, self.surface[cx as usize] as f32 - 1.8)
     }
 
     /// Generate a world. Deterministic for a given seed and size.
@@ -520,6 +555,23 @@ impl World {
         self.water = next;
     }
 
+    /// Sand falls when unsupported; torches pop off when their support is
+    /// dug away (returned as positions so the game can drop them).
+    pub fn step_sand(&mut self) {
+        for y in (0..self.height.saturating_sub(1)).rev() {
+            for x in 0..self.width {
+                let i = y * self.width + x;
+                if self.tiles[i] == Tile::Sand {
+                    let below = i + self.width;
+                    if !self.tiles[below].solid() {
+                        self.tiles[below] = Tile::Sand;
+                        self.tiles[i] = Tile::Air;
+                    }
+                }
+            }
+        }
+    }
+
     pub fn save(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(32 + self.tiles.len() * 3);
         out.extend_from_slice(b"UNDM2");
@@ -539,15 +591,21 @@ impl World {
         let seed = u64::from_le_bytes(bytes[5..13].try_into().ok()?);
         let width = u32::from_le_bytes(bytes[13..17].try_into().ok()?) as usize;
         let height = u32::from_le_bytes(bytes[17..21].try_into().ok()?) as usize;
+        if width == 0 || height == 0 || width > 20_000 || height > 5_000 {
+            return None;
+        }
         let n = width.checked_mul(height)?;
-        if bytes.len() < 21 + n * if v2 { 3 } else { 2 } {
+        if n > 40_000_000 || bytes.len() < 21 + n * if v2 { 3 } else { 2 } {
             return None;
         }
         let tiles: Vec<Tile> = bytes[21..21 + n]
             .iter()
             .map(|b| Tile::from_u8(*b))
             .collect();
-        let water = bytes[21 + n..21 + 2 * n].to_vec();
+        let water: Vec<u8> = bytes[21 + n..21 + 2 * n]
+            .iter()
+            .map(|v| (*v).min(8))
+            .collect();
         let walls: Vec<Wall> = if v2 {
             bytes[21 + 2 * n..21 + 3 * n]
                 .iter()
@@ -559,7 +617,9 @@ impl World {
         let mut surface = vec![height as i32 - 1; width];
         for x in 0..width {
             for y in 0..height {
-                if tiles[y * width + x].solid() {
+                if tiles[y * width + x].solid()
+                    && !matches!(tiles[y * width + x], Tile::Leaves | Tile::Wood)
+                {
                     surface[x] = y as i32;
                     break;
                 }
@@ -577,6 +637,14 @@ impl World {
         };
         w.recompute_light(15);
         Some(w)
+    }
+}
+
+pub fn approach(v: f32, target: f32, max_delta: f32) -> f32 {
+    if v < target {
+        (v + max_delta).min(target)
+    } else {
+        (v - max_delta).max(target)
     }
 }
 
@@ -617,29 +685,77 @@ impl Body {
         false
     }
     /// Axis-separated AABB movement against the tile grid.
+    /// Substepped so no body can tunnel through a 1-tile wall at speed,
+    /// with 1-tile auto step-up (genre standard: hills are walkable).
     pub fn step(&mut self, world: &World, dt: f32) {
-        self.vy = (self.vy + GRAVITY * dt).min(MAX_FALL);
-        // X axis
-        self.x += self.vx * dt;
-        if self.collides(world) {
-            if self.vx > 0.0 {
-                self.x = (self.x + self.w).floor() - self.w - 0.001;
-            } else if self.vx < 0.0 {
-                self.x = self.x.floor() + 1.001;
-            }
-            self.vx = 0.0;
+        self.step_env(world, dt, GRAVITY, MAX_FALL);
+    }
+    pub fn step_env(&mut self, world: &World, dt: f32, gravity: f32, max_fall: f32) {
+        if dt <= 0.0 {
+            return;
         }
-        // Y axis
-        self.y += self.vy * dt;
+        self.vy = (self.vy + gravity * dt).min(max_fall);
+        let dist = (self.vx.abs() * dt).max(self.vy.abs() * dt);
+        let steps = ((dist / 0.25).ceil() as i32).clamp(1, 64);
+        let sdt = dt / steps as f32;
+        let was_ground = self.on_ground;
         self.on_ground = false;
-        if self.collides(world) {
-            if self.vy > 0.0 {
-                self.y = (self.y + self.h).floor() - self.h - 0.001;
-                self.on_ground = true;
-            } else if self.vy < 0.0 {
-                self.y = self.y.floor() + 1.001;
+        for _ in 0..steps {
+            // X axis, with step-up over a single tile when grounded-ish.
+            let ox = self.x;
+            self.x += self.vx * sdt;
+            if self.collides(world) {
+                let mut stepped = false;
+                if self.vx != 0.0 && (was_ground || self.on_ground || self.vy >= 0.0) {
+                    let oy = self.y;
+                    self.y = (self.y + self.h).floor() - self.h - 1.001;
+                    if !self.collides(world) {
+                        stepped = true;
+                    } else {
+                        self.y = oy;
+                    }
+                }
+                if !stepped {
+                    self.x = ox;
+                    // Advance to contact in small increments (no snap teleport).
+                    let dir = self.vx.signum();
+                    for _ in 0..16 {
+                        self.x += dir * 0.02;
+                        if self.collides(world) {
+                            self.x -= dir * 0.02;
+                            break;
+                        }
+                    }
+                    self.vx = 0.0;
+                }
             }
-            self.vy = 0.0;
+            // Y axis.
+            let oy = self.y;
+            self.y += self.vy * sdt;
+            if self.collides(world) {
+                self.y = oy;
+                let dir = self.vy.signum();
+                for _ in 0..16 {
+                    self.y += dir * 0.02;
+                    if self.collides(world) {
+                        self.y -= dir * 0.02;
+                        break;
+                    }
+                }
+                if self.vy > 0.0 {
+                    self.on_ground = true;
+                }
+                self.vy = 0.0;
+            }
+        }
+        // Standing check: gravity may be zero in water; probe below.
+        if !self.on_ground {
+            let oy = self.y;
+            self.y += 0.03;
+            if self.collides(world) {
+                self.on_ground = true;
+            }
+            self.y = oy;
         }
     }
     pub fn center(&self) -> (f32, f32) {
@@ -660,6 +776,7 @@ pub struct Enemy {
     pub hp: i32,
     pub hop_timer: f32,
     pub phase: f32,
+    pub knockback: f32,
 }
 impl Enemy {
     pub fn new(kind: EnemyKind, x: f32, y: f32) -> Enemy {
@@ -674,6 +791,7 @@ impl Enemy {
             hp,
             hop_timer: 0.0,
             phase: 0.0,
+            knockback: 0.0,
         }
     }
     pub fn damage(&self) -> i32 {
@@ -689,6 +807,7 @@ impl Enemy {
 pub struct Drop {
     pub tile: Tile,
     pub body: Body,
+    pub count: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -708,6 +827,9 @@ impl Inventory {
         inv
     }
     pub fn add(&mut self, tile: Tile, count: u32) -> u32 {
+        if tile == Tile::Air {
+            return count;
+        }
         let mut left = count;
         for (t, c) in self.slots.iter_mut().flatten() {
             if *t == tile && *c < 999 {
@@ -720,9 +842,13 @@ impl Inventory {
             }
         }
         for slot in self.slots.iter_mut() {
-            if slot.is_none() {
-                *slot = Some((tile, left));
-                return 0;
+            if slot.is_none() && left > 0 {
+                let take = left.min(999);
+                *slot = Some((tile, take));
+                left -= take;
+                if left == 0 {
+                    return 0;
+                }
             }
         }
         left
@@ -784,6 +910,17 @@ pub struct Game {
     attack_cooldown: f32,
     hurt_cooldown: f32,
     coyote: f32,
+    pub facing: f32,
+    pub breath: f32,
+    pub swing_count: u64,
+    jump_buffer: f32,
+    prev_jump: bool,
+    jump_cut_done: bool,
+    hurt_timer: f32,
+    swing_timer: f32,
+    place_timer: f32,
+    fall_distance: f32,
+    drown_timer: f32,
 }
 
 impl Game {
@@ -805,6 +942,17 @@ impl Game {
             attack_cooldown: 0.0,
             hurt_cooldown: 0.0,
             coyote: 0.0,
+            facing: 1.0,
+            breath: BREATH_SECONDS,
+            swing_count: 0,
+            jump_buffer: 0.0,
+            prev_jump: false,
+            jump_cut_done: false,
+            hurt_timer: 0.0,
+            swing_timer: 0.0,
+            place_timer: 0.0,
+            fall_distance: 0.0,
+            drown_timer: 0.0,
         }
     }
     /// 0.0 = midnight, 0.5 = noon.
@@ -817,30 +965,126 @@ impl Game {
         (4.0 + (sun.max(0.0) * 11.0)) as u8
     }
 
+    pub fn in_water(&self) -> bool {
+        let (cx, cy) = self.player.center();
+        let feet = self.player.y + self.player.h - 0.2;
+        [(cx, cy), (cx, feet)].iter().any(|(x, y)| {
+            self.world
+                .idx(x.floor() as i32, y.floor() as i32)
+                .map(|i| self.world.water[i] > 0)
+                .unwrap_or(false)
+        })
+    }
+    fn head_underwater(&self) -> bool {
+        let (cx, _) = self.player.center();
+        self.world
+            .idx(cx.floor() as i32, (self.player.y + 0.2).floor() as i32)
+            .map(|i| self.world.water[i] >= 4)
+            .unwrap_or(false)
+    }
+
     pub fn step(&mut self, input: Input, dt: f32) {
+        if dt <= 0.0 {
+            return;
+        }
+        let dt = dt.min(1.0 / 20.0); // clamp hitches; physics substeps inside
         self.tick += 1;
-        // Player movement.
-        let speed = 7.5;
-        self.player.vx = if input.left {
-            -speed
-        } else if input.right {
-            speed
-        } else {
-            0.0
-        };
-        if self.player.on_ground {
-            self.coyote = 0.1;
+        let was_ground = self.player.on_ground;
+        let in_water = self.in_water();
+        // --- Player movement: acceleration + friction, never velocity snaps,
+        // so knockback and momentum survive input. ---
+        let dir = (input.right as i32 - input.left as i32) as f32;
+        if dir != 0.0 {
+            self.facing = dir;
+        }
+        self.hurt_timer = (self.hurt_timer - dt).max(0.0);
+        let max_speed = if in_water { 6.0 } else { RUN_SPEED };
+        if self.hurt_timer <= 0.0 {
+            if dir != 0.0 {
+                let accel = if was_ground { GROUND_ACCEL } else { AIR_ACCEL };
+                self.player.vx = approach(self.player.vx, dir * max_speed, accel * dt);
+            } else if was_ground {
+                self.player.vx = approach(self.player.vx, 0.0, GROUND_FRICTION * dt);
+            } else {
+                self.player.vx = approach(self.player.vx, 0.0, 6.0 * dt); // air drag
+            }
+        }
+        // Jump: coyote + input buffer + variable height (release = cut).
+        if was_ground {
+            self.coyote = 0.10;
         } else {
             self.coyote -= dt;
         }
-        if input.jump && self.coyote > 0.0 {
-            self.player.vy = -14.5;
-            self.coyote = 0.0;
+        if input.jump && !self.prev_jump {
+            self.jump_buffer = 0.12;
+        } else {
+            self.jump_buffer = (self.jump_buffer - dt).max(0.0);
         }
-        self.player.step(&self.world, dt);
+        if in_water {
+            // Swim: hold jump to rise, gentle sink otherwise, no drowning
+            // while head is above water.
+            if input.jump {
+                self.player.vy = approach(self.player.vy, -6.5, 40.0 * dt);
+            }
+            self.jump_cut_done = false;
+        } else if self.jump_buffer > 0.0 && self.coyote > 0.0 {
+            self.player.vy = -JUMP_VELOCITY;
+            self.coyote = 0.0;
+            self.jump_buffer = 0.0;
+            self.jump_cut_done = false;
+            self.player.on_ground = false;
+        }
+        if !input.jump
+            && self.prev_jump
+            && !self.jump_cut_done
+            && self.player.vy < -6.0
+            && !in_water
+        {
+            self.player.vy *= 0.45;
+            self.jump_cut_done = true;
+        }
+        self.prev_jump = input.jump;
+        // Breath / drowning.
+        if self.head_underwater() {
+            self.breath -= dt;
+            if self.breath <= 0.0 {
+                self.breath = 0.0;
+                self.drown_timer += dt;
+                if self.drown_timer >= 1.0 {
+                    self.drown_timer = 0.0;
+                    self.hp -= 5;
+                }
+            }
+        } else {
+            self.breath = (self.breath + dt * 4.0).min(BREATH_SECONDS);
+            self.drown_timer = 0.0;
+        }
+        // Fall tracking for landing damage (safe up to ~25 tiles).
+        let pre_vy = self.player.vy;
+        if !was_ground && self.player.vy > 0.0 && !in_water {
+            self.fall_distance += self.player.vy * dt;
+        }
+        if in_water {
+            self.player.step_env(&self.world, dt, 8.0, 4.5);
+            self.fall_distance = 0.0;
+        } else {
+            self.player.step(&self.world, dt);
+        }
+        if self.player.on_ground && !was_ground {
+            if self.fall_distance > 25.0 && pre_vy > 18.0 {
+                self.hp -= (((self.fall_distance - 25.0) * 4.0) as i32).clamp(1, 80);
+            }
+            self.fall_distance = 0.0;
+        }
+        if self.player.on_ground {
+            self.fall_distance = 0.0;
+        }
         self.player.x = self.player.x.clamp(1.0, self.world.width as f32 - 2.0);
+        self.player.y = self.player.y.min(self.world.height as f32 - 3.0);
 
-        // Digging with hardness.
+        // --- Digging: swing-synced. Each swing (SWING_TIME) applies pick
+        // power; progress resets when the target changes. ---
+        self.swing_timer = (self.swing_timer - dt).max(0.0);
         match input.dig {
             Some((tx, ty)) if self.in_reach(tx, ty) => {
                 let tile = self.world.get(tx, ty);
@@ -859,25 +1103,34 @@ impl Game {
                     if self.dig_target != Some((tx, ty)) {
                         self.dig_target = Some((tx, ty));
                         self.dig_progress = 0.0;
+                        self.swing_timer = 0.0;
                     }
-                    self.dig_progress += dt * 2.2; // pickaxe power
-                    if self.dig_progress >= tile.hardness() {
-                        self.world.set(tx, ty, Tile::Air);
-                        let drop_tile = if tile == Tile::Grass {
-                            Tile::Dirt
-                        } else {
-                            tile
-                        };
-                        if drop_tile != Tile::Leaves || self.rng.chance(0.3) {
-                            self.drops.push(Drop {
-                                tile: drop_tile,
-                                body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
-                            });
+                    if self.swing_timer <= 0.0 {
+                        self.swing_timer = SWING_TIME;
+                        self.swing_count += 1;
+                        self.dig_progress += SWING_TIME * 2.2;
+                        if self.dig_progress >= tile.hardness() {
+                            self.world.set(tx, ty, Tile::Air);
+                            let drop_tile = if tile == Tile::Grass {
+                                Tile::Dirt
+                            } else {
+                                tile
+                            };
+                            if drop_tile != Tile::Leaves || self.rng.chance(0.3) {
+                                self.drops.push(Drop {
+                                    tile: drop_tile,
+                                    body: Body::new(tx as f32 + 0.25, ty as f32 + 0.25, 0.5, 0.5),
+                                    count: 1,
+                                });
+                            }
+                            self.dig_progress = 0.0;
+                            self.dig_target = None;
+                            self.world.recompute_light(self.sky_light());
                         }
-                        self.dig_progress = 0.0;
-                        self.dig_target = None;
-                        self.world.recompute_light(self.sky_light());
                     }
+                } else {
+                    self.dig_target = None;
+                    self.dig_progress = 0.0;
                 }
             }
             _ => {
@@ -885,105 +1138,158 @@ impl Game {
                 self.dig_progress = 0.0;
             }
         }
-        // Placing.
+        // --- Placing: rate-limited, needs an adjacent tile (no floating
+        // blocks in mid-air), never inside the player or an enemy. ---
+        self.place_timer = (self.place_timer - dt).max(0.0);
         if let Some((tx, ty)) = input.place {
-            if self.in_reach(tx, ty)
+            let adjacent = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+                .iter()
+                .any(|(dx, dy)| self.world.get(tx + dx, ty + dy) != Tile::Air);
+            let enemy_there = self.enemies.iter().any(|e| {
+                (tx as f32) < e.body.x + e.body.w
+                    && (tx as f32 + 1.0) > e.body.x
+                    && (ty as f32) < e.body.y + e.body.h
+                    && (ty as f32 + 1.0) > e.body.y
+            });
+            if self.place_timer <= 0.0
+                && self.in_reach(tx, ty)
+                && adjacent
+                && !enemy_there
                 && self.world.get(tx, ty) == Tile::Air
                 && !self.tile_overlaps_player(tx, ty)
             {
                 if let Some(tile) = self.inventory.take_selected() {
                     self.world.set(tx, ty, tile);
+                    self.place_timer = PLACE_TIME;
                     self.world.recompute_light(self.sky_light());
                 }
             }
         }
         // Placing a background wall (selected block must map to a wall).
         if let Some((tx, ty)) = input.place_wall {
-            if self.in_reach(tx, ty) && self.world.get_wall(tx, ty) == Wall::None {
+            if self.place_timer <= 0.0 && self.in_reach(tx, ty)
+                && self.world.get_wall(tx, ty) == Wall::None {
                 if let Some((tile, _)) = self.inventory.slots[self.inventory.selected] {
                     if let Some(wall) = Wall::from_tile(tile) {
                         if self.inventory.take_selected().is_some() {
                             self.world.set_wall(tx, ty, wall);
+                            self.place_timer = PLACE_TIME;
                         }
                     }
                 }
             }
         }
-        // Combat.
+        // --- Combat: swing arc toward aim, knockback persists via timer. ---
         self.attack_cooldown -= dt;
         if let Some((ax, ay)) = input.attack {
             if self.attack_cooldown <= 0.0 {
                 self.attack_cooldown = 0.35;
+                self.swing_count += 1;
                 let (px, py) = self.player.center();
-                if (ax - px).hypot(ay - py) < 3.2 {
+                let aim = (ax - px, ay - py);
+                let aim_len = aim.0.hypot(aim.1).max(0.001);
+                if aim_len < 3.4 {
                     for e in self.enemies.iter_mut() {
                         let (ex, ey) = e.body.center();
-                        if (ex - ax).hypot(ey - ay) < 1.4 {
+                        let to = (ex - px, ey - py);
+                        let dist = to.0.hypot(to.1);
+                        let dot = (to.0 * aim.0 + to.1 * aim.1) / (dist.max(0.001) * aim_len);
+                        if dist < 3.2 && dot > 0.1 {
                             e.hp -= 14;
-                            e.body.vx += (ex - px).signum() * 6.0;
-                            e.body.vy = -5.0;
+                            e.body.vx = (ex - px).signum() * 8.0;
+                            if e.kind != EnemyKind::Cavebat {
+                                e.body.vy = -5.5;
+                            }
+                            e.knockback = 0.28;
                         }
                     }
                 }
             }
         }
         self.enemies.retain(|e| e.hp > 0);
-        // Enemy AI.
+        // --- Enemy AI (knockback overrides steering briefly). ---
         let (px, py) = self.player.center();
         for e in self.enemies.iter_mut() {
             e.phase += dt;
+            e.knockback = (e.knockback - dt).max(0.0);
             let (ex, _ey) = e.body.center();
             let dir = (px - ex).signum();
             match e.kind {
                 EnemyKind::Mireling => {
                     e.hop_timer -= dt;
-                    if e.body.on_ground && e.hop_timer <= 0.0 {
-                        e.body.vy = -9.0;
-                        e.body.vx = dir * 3.2;
+                    if e.knockback <= 0.0 && e.body.on_ground && e.hop_timer <= 0.0 {
+                        e.body.vy = -10.5;
+                        e.body.vx = dir * 4.2;
                         e.hop_timer = 0.7 + (e.phase % 0.4);
                     }
-                    if e.body.on_ground {
-                        e.body.vx *= 0.8;
+                    if e.body.on_ground && e.knockback <= 0.0 {
+                        e.body.vx = approach(e.body.vx, 0.0, 30.0 * dt);
                     }
                     e.body.step(&self.world, dt);
                 }
                 EnemyKind::Cavebat => {
-                    e.body.vx = dir * 3.6;
-                    e.body.vy =
-                        ((py - e.body.y) * 2.0).clamp(-3.0, 3.0) + (e.phase * 6.0).sin() * 1.6;
-                    // Fly: no gravity, manual integrate with collision revert.
+                    if e.knockback <= 0.0 {
+                        e.body.vx = approach(e.body.vx, dir * 4.4, 18.0 * dt);
+                        e.body.vy = approach(
+                            e.body.vy,
+                            ((py - e.body.y) * 2.0).clamp(-3.4, 3.4) + (e.phase * 6.0).sin() * 1.6,
+                            20.0 * dt,
+                        );
+                    }
                     let (ox, oy) = (e.body.x, e.body.y);
                     e.body.x += e.body.vx * dt;
                     if e.body.collides(&self.world) {
                         e.body.x = ox;
+                        e.body.vx = 0.0;
+                        e.body.vy = -3.0;
                     }
                     e.body.y += e.body.vy * dt;
                     if e.body.collides(&self.world) {
                         e.body.y = oy;
+                        e.body.vy = 0.0;
                     }
                 }
                 EnemyKind::Brambleboar => {
-                    e.body.vx = dir * 4.6;
-                    if e.body.on_ground
-                        && (e.body.vx == 0.0
-                            || self.world.solid_at((ex + dir) as i32, e.body.y as i32 + 1))
-                    {
-                        e.body.vy = -10.0;
+                    if e.knockback <= 0.0 {
+                        e.body.vx = approach(e.body.vx, dir * 5.6, 26.0 * dt);
+                        let ahead_x = (e.body.x + if dir > 0.0 { e.body.w + 0.2 } else { -0.2 })
+                            .floor() as i32;
+                        let feet_y = (e.body.y + e.body.h - 0.5).floor() as i32;
+                        if e.body.on_ground
+                            && self.world.solid_at(ahead_x, feet_y)
+                            && !self.world.solid_at(ahead_x, feet_y - 1)
+                        {
+                            // 1-tile step is handled by physics; jump 2+.
+                            if self.world.solid_at(ahead_x, feet_y - 2) {
+                                e.body.vy = -12.0;
+                            }
+                        }
                     }
                     e.body.step(&self.world, dt);
                 }
             }
         }
-        // Contact damage.
+        // Despawn far enemies instead of accumulating them forever.
+        self.enemies.retain(|e| {
+            let (ex, ey) = e.body.center();
+            (ex - px).abs() < 95.0 && (ey - py).abs() < 70.0
+        });
+        // --- Contact damage: true AABB overlap + i-frames. ---
         self.hurt_cooldown -= dt;
         if self.hurt_cooldown <= 0.0 {
             for e in &self.enemies {
-                let (ex, ey) = e.body.center();
-                if (ex - px).abs() < 0.9 && (ey - py).abs() < 1.1 {
+                let p = &self.player;
+                if p.x < e.body.x + e.body.w
+                    && p.x + p.w > e.body.x
+                    && p.y < e.body.y + e.body.h
+                    && p.y + p.h > e.body.y
+                {
                     self.hp -= e.damage();
                     self.hurt_cooldown = 0.8;
-                    self.player.vx = (px - ex).signum() * 7.0;
-                    self.player.vy = -6.0;
+                    self.hurt_timer = 0.28;
+                    let (ex, _) = e.body.center();
+                    self.player.vx = (px - ex).signum() * 8.5;
+                    self.player.vy = -6.5;
                     break;
                 }
             }
@@ -992,44 +1298,165 @@ impl Game {
             let (sx, sy) = self.world.spawn();
             self.player = Body::new(sx - 0.4, sy, 0.8, 1.8);
             self.hp = self.max_hp;
+            self.breath = BREATH_SECONDS;
+            self.fall_distance = 0.0;
+            self.enemies.retain(|e| {
+                let (ex, ey) = e.body.center();
+                (ex - sx).abs() > 18.0 || (ey - sy).abs() > 12.0
+            });
         }
-        // Drops: fall, then magnet to player.
-        let mut picked = Vec::new();
-        for (i, d) in self.drops.iter_mut().enumerate() {
-            let (dx, dy) = d.body.center();
+        // --- Drops: fall, magnet (not through walls), pickup only if it
+        // fits; a full inventory never deletes items. Same-tile drops merge. ---
+        let (px, py) = self.player.center();
+        let mut i = 0;
+        while i < self.drops.len() {
+            let (dx, dy) = self.drops[i].body.center();
             let dist = (dx - px).hypot(dy - py);
-            if dist < 2.6 {
-                d.body.vx = (px - dx) * 8.0;
-                d.body.vy = (py - dy) * 8.0;
-                d.body.x += d.body.vx * dt;
-                d.body.y += d.body.vy * dt;
+            let mid_solid = self.world.solid_at(
+                ((dx + px) / 2.0).floor() as i32,
+                ((dy + py) / 2.0).floor() as i32,
+            );
+            if dist < 2.8 && !mid_solid {
+                self.drops[i].body.vx = (px - dx) * 9.0;
+                self.drops[i].body.vy = (py - dy) * 9.0;
+                self.drops[i].body.x += self.drops[i].body.vx * dt;
+                self.drops[i].body.y += self.drops[i].body.vy * dt;
             } else {
-                d.body.vx *= 0.9;
-                d.body.step(&self.world, dt);
+                self.drops[i].body.vx = approach(self.drops[i].body.vx, 0.0, 20.0 * dt);
+                let body = &mut self.drops[i].body;
+                body.step(&self.world, dt);
             }
-            if dist < 0.9 {
-                picked.push(i);
+            let (dx, dy) = self.drops[i].body.center();
+            if (dx - px).hypot(dy - py) < 0.95 {
+                let d = self.drops.remove(i);
+                let left = self.inventory.add(d.tile, d.count);
+                if left > 0 {
+                    self.drops.insert(i, Drop { count: left, ..d });
+                    i += 1;
+                }
+            } else {
+                i += 1;
             }
         }
-        for i in picked.into_iter().rev() {
-            let d = self.drops.remove(i);
-            self.inventory.add(d.tile, 1);
+        // Merge nearby same-tile drops.
+        let mut i = 0;
+        while i < self.drops.len() {
+            let mut j = i + 1;
+            while j < self.drops.len() {
+                let (ax, ay) = self.drops[i].body.center();
+                let (bx, by) = self.drops[j].body.center();
+                if self.drops[i].tile == self.drops[j].tile
+                    && (ax - bx).abs() < 0.8
+                    && (ay - by).abs() < 0.8
+                    && self.drops[i].count + self.drops[j].count <= 999
+                {
+                    self.drops[i].count += self.drops[j].count;
+                    self.drops.remove(j);
+                } else {
+                    j += 1;
+                }
+            }
+            i += 1;
         }
-        // Water + spawning + light refresh on a slower cadence.
+        // Water + sand gravity + spawning + light on slower cadence.
         if self.tick % 4 == 0 {
             self.world.step_water();
+            self.world.step_sand();
         }
         if self.tick % 30 == 0 {
             self.world.recompute_light(self.sky_light());
         }
-        if self.tick % 180 == 0 && self.enemies.len() < 24 {
-            self.try_spawn();
+        if self.tick % 240 == 0 {
+            let cap = if self.sky_light() < 8 { 14 } else { 7 };
+            if self.enemies.len() < cap {
+                self.try_spawn();
+            }
         }
     }
 
+    /// Full game save: world + player + inventory + hp + tick (UNDG1 wraps
+    /// the UNDM1 world blob). Loading an old world-only save still works
+    /// via World::load in the client.
+    pub fn save(&self) -> Vec<u8> {
+        let world = self.world.save();
+        let mut out = Vec::new();
+        out.extend_from_slice(b"UNDG1");
+        out.extend_from_slice(&(world.len() as u32).to_le_bytes());
+        out.extend_from_slice(&world);
+        for v in [self.player.x, self.player.y] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(&self.hp.to_le_bytes());
+        out.extend_from_slice(&self.max_hp.to_le_bytes());
+        out.extend_from_slice(&self.tick.to_le_bytes());
+        out.push(self.inventory.selected.min(9) as u8);
+        for slot in &self.inventory.slots {
+            match slot {
+                Some((t, c)) => {
+                    out.push(*t as u8);
+                    out.extend_from_slice(&c.to_le_bytes());
+                }
+                None => {
+                    out.push(0);
+                    out.extend_from_slice(&0u32.to_le_bytes());
+                }
+            }
+        }
+        out
+    }
+    pub fn load(bytes: &[u8]) -> Option<Game> {
+        if bytes.len() < 9 || &bytes[0..5] != b"UNDG1" {
+            return None;
+        }
+        let wlen = u32::from_le_bytes(bytes[5..9].try_into().ok()?) as usize;
+        let world = World::load(bytes.get(9..9 + wlen)?)?;
+        let mut o = 9 + wlen;
+        let f32at = |o: usize| -> Option<f32> {
+            Some(f32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?))
+        };
+        let (px, py) = (f32at(o)?, f32at(o + 4)?);
+        o += 8;
+        let hp = i32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?);
+        o += 4;
+        let max_hp = i32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?);
+        o += 4;
+        let tick = u64::from_le_bytes(bytes.get(o..o + 8)?.try_into().ok()?);
+        o += 8;
+        let selected = *bytes.get(o)? as usize;
+        o += 1;
+        let mut inventory = Inventory {
+            slots: vec![None; 10],
+            selected: selected.min(9),
+        };
+        for slot in inventory.slots.iter_mut() {
+            let t = Tile::from_u8(*bytes.get(o)?);
+            o += 1;
+            let c = u32::from_le_bytes(bytes.get(o..o + 4)?.try_into().ok()?);
+            o += 4;
+            if t != Tile::Air && c > 0 {
+                *slot = Some((t, c.min(999)));
+            }
+        }
+        let seed = world.seed;
+        let mut g = Game::new(seed, 64, 64);
+        g.world = world;
+        g.player = Body::new(
+            px.clamp(1.0, g.world.width as f32 - 2.0),
+            py.clamp(1.0, g.world.height as f32 - 3.0),
+            0.8,
+            1.8,
+        );
+        g.max_hp = max_hp.clamp(1, 1000);
+        g.hp = hp.clamp(1, g.max_hp);
+        g.tick = tick;
+        g.inventory = inventory;
+        g.enemies.clear();
+        g.drops.clear();
+        Some(g)
+    }
     fn in_reach(&self, tx: i32, ty: i32) -> bool {
         let (px, py) = self.player.center();
-        (tx as f32 + 0.5 - px).hypot(ty as f32 + 0.5 - py) < 6.0
+        (tx as f32 + 0.5 - px).hypot(ty as f32 + 0.5 - py) <= REACH
     }
     fn tile_overlaps_player(&self, tx: i32, ty: i32) -> bool {
         let p = &self.player;
@@ -1059,7 +1486,16 @@ impl Game {
             if y < 2 || y as usize >= self.world.height - 2 {
                 continue;
             }
-            if self.world.get(x, y) == Tile::Air && self.world.get(x, y + 1) == Tile::Air {
+            let wet = self
+                .world
+                .idx(x, y)
+                .map(|i| self.world.water[i] > 0)
+                .unwrap_or(true);
+            if !wet
+                && self.world.get(x, y) == Tile::Air
+                && self.world.get(x, y + 1) == Tile::Air
+                && self.world.get(x + 1, y) == Tile::Air
+            {
                 let kind = if underground {
                     if self.rng.chance(0.5) {
                         EnemyKind::Cavebat
@@ -3082,5 +3518,303 @@ mod tests {
             .unwrap();
         assert_eq!(inv.take_selected(), Some(Tile::Stone));
         assert_eq!(inv.count(Tile::Stone), before + 49);
+    }
+    fn flat_game() -> Game {
+        let mut g = Game::new(11, 300, 160);
+        for y in 0..160usize {
+            for x in 0..300usize {
+                g.world.set(
+                    x as i32,
+                    y as i32,
+                    if y >= 100 { Tile::Dirt } else { Tile::Air },
+                );
+                let i = y * 300 + x;
+                g.world.water[i] = 0;
+            }
+        }
+        g.player = Body::new(50.0, 98.2, 0.8, 1.8);
+        g.enemies.clear();
+        g.drops.clear();
+        for _ in 0..30 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        g
+    }
+    #[test]
+    fn jump_reaches_about_six_tiles_and_run_speed() {
+        let mut g = flat_game();
+        let start_y = g.player.y;
+        let mut min_y = start_y;
+        for i in 0..90 {
+            g.step(
+                Input {
+                    jump: i < 40,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+            min_y = min_y.min(g.player.y);
+        }
+        let height = start_y - min_y;
+        assert!(height > 5.0 && height < 6.6, "jump height {height}");
+        // Run: accelerates to ~11 tiles/s, friction stops without snap.
+        let mut g = flat_game();
+        for _ in 0..60 {
+            g.step(
+                Input {
+                    right: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert!(g.player.vx > 10.0, "run vx {}", g.player.vx);
+        let vx_before = g.player.vx;
+        g.step(Input::default(), 1.0 / 60.0);
+        assert!(
+            g.player.vx < vx_before && g.player.vx > 5.0,
+            "friction, not snap: {}",
+            g.player.vx
+        );
+        for _ in 0..60 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert!(g.player.vx.abs() < 0.1);
+    }
+    #[test]
+    fn variable_jump_and_buffer() {
+        let mut g = flat_game();
+        let start_y = g.player.y;
+        let mut min_y = start_y;
+        for i in 0..90 {
+            g.step(
+                Input {
+                    jump: i == 0,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+            min_y = min_y.min(g.player.y);
+        }
+        assert!(
+            start_y - min_y < 3.5,
+            "tap jump should be short: {}",
+            start_y - min_y
+        );
+    }
+    #[test]
+    fn auto_step_up_one_tile_but_not_two() {
+        let mut g = flat_game();
+        g.world.set(60, 99, Tile::Stone);
+        for _ in 0..180 {
+            g.step(
+                Input {
+                    right: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert!(g.player.x > 61.0, "stepped over 1 tile, x={}", g.player.x);
+        let mut g = flat_game();
+        g.world.set(60, 99, Tile::Stone);
+        g.world.set(60, 98, Tile::Stone);
+        for _ in 0..180 {
+            g.step(
+                Input {
+                    right: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert!(g.player.x < 60.0, "2-tile wall blocks, x={}", g.player.x);
+    }
+    #[test]
+    fn no_tunneling_at_speed() {
+        let mut g = flat_game();
+        for y in 90..100 {
+            g.world.set(70, y, Tile::Stone);
+        }
+        g.player.x = 65.0;
+        g.player.vx = 60.0;
+        g.player.step(&g.world, 1.0 / 20.0);
+        assert!(g.player.x + g.player.w <= 70.01, "tunneled: {}", g.player.x);
+    }
+    #[test]
+    fn knockback_survives_input() {
+        let mut g = flat_game();
+        g.enemies.push(Enemy::new(
+            EnemyKind::Brambleboar,
+            g.player.x + 0.5,
+            g.player.y + 0.5,
+        ));
+        g.step(
+            Input {
+                right: true,
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert!(g.hp < 100, "contact damage");
+        assert!(
+            g.player.vx < -3.0,
+            "knockback not overwritten: {}",
+            g.player.vx
+        );
+        let hp = g.hp;
+        for _ in 0..20 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert_eq!(g.hp, hp, "i-frames prevent instant re-hit");
+    }
+    #[test]
+    fn swim_and_breath() {
+        let mut g = flat_game();
+        for y in 90..100usize {
+            for x in 45..60usize {
+                let i = y * 300 + x;
+                g.world.water[i] = 8;
+            }
+        }
+        g.player.y = 95.0;
+        g.player.vy = 0.0;
+        for _ in 0..60 {
+            g.step(
+                Input {
+                    jump: true,
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert!(g.player.y < 93.0, "swims up: {}", g.player.y);
+        assert!(g.breath < BREATH_SECONDS, "breath drains underwater");
+    }
+    #[test]
+    fn mining_reach_and_swing_rate() {
+        let mut g = flat_game();
+        // 7 tiles away: out of reach, never dug.
+        g.world.set(57, 99, Tile::Dirt);
+        for _ in 0..180 {
+            g.step(
+                Input {
+                    dig: Some((57, 99)),
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert_eq!(g.world.get(57, 99), Tile::Dirt);
+        // Adjacent dirt: dug within ~0.5s, swing count sane.
+        let swings = g.swing_count;
+        for _ in 0..60 {
+            g.step(
+                Input {
+                    dig: Some((51, 100)),
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+            if g.world.get(51, 100) == Tile::Air {
+                break;
+            }
+        }
+        assert_eq!(g.world.get(51, 100), Tile::Air);
+        assert!(g.swing_count - swings <= 4);
+    }
+    #[test]
+    fn placing_needs_adjacency_and_rate_limit() {
+        let mut g = flat_game();
+        g.inventory.selected = 1; // dirt
+        let before = g.inventory.count(Tile::Dirt);
+        g.step(
+            Input {
+                place: Some((53, 95)),
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert_eq!(g.world.get(53, 95), Tile::Air, "no floating blocks");
+        for _ in 0..10 {
+            g.step(
+                Input {
+                    place: Some((52, 99)),
+                    ..Default::default()
+                },
+                1.0 / 60.0,
+            );
+        }
+        assert_eq!(g.world.get(52, 99), Tile::Dirt);
+        assert!(
+            before - g.inventory.count(Tile::Dirt) <= 2,
+            "place rate limited"
+        );
+    }
+    #[test]
+    fn inventory_overflow_and_full_pickup() {
+        let mut inv = Inventory {
+            slots: vec![None; 10],
+            selected: 0,
+        };
+        assert_eq!(inv.add(Tile::Stone, 2500), 0);
+        assert!(inv.slots.iter().flatten().all(|(_, c)| *c <= 999));
+        assert_eq!(inv.count(Tile::Stone), 2500);
+        // Full inventory: drop stays in world, not deleted.
+        let mut g = flat_game();
+        for slot in g.inventory.slots.iter_mut() {
+            *slot = Some((Tile::Stone, 999));
+        }
+        let (px, py) = g.player.center();
+        g.drops.push(Drop {
+            tile: Tile::Dirt,
+            body: Body::new(px - 0.25, py - 0.25, 0.5, 0.5),
+            count: 3,
+        });
+        for _ in 0..30 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert_eq!(g.drops.iter().map(|d| d.count).sum::<u32>(), 3);
+    }
+    #[test]
+    fn full_game_save_roundtrip() {
+        let mut g = flat_game();
+        g.hp = 37;
+        g.tick = 12345;
+        g.inventory.add(Tile::IronOre, 42);
+        let bytes = g.save();
+        let loaded = Game::load(&bytes).expect("load game");
+        assert_eq!(loaded.hp, 37);
+        assert_eq!(loaded.tick, 12345);
+        assert_eq!(loaded.inventory.count(Tile::IronOre), 42);
+        assert!((loaded.player.x - g.player.x).abs() < 0.01);
+        assert!(Game::load(b"garbage").is_none());
+        assert!(World::load(&[0u8; 100]).is_none());
+    }
+    #[test]
+    fn fall_damage_only_long_falls() {
+        let mut g = flat_game();
+        g.player.y = 90.0;
+        g.player.vy = 0.0; // 8 tile fall: safe
+        for _ in 0..180 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert_eq!(g.hp, 100);
+        g.player.y = 55.0;
+        g.player.vy = 0.0; // 43 tile fall: hurts
+        for _ in 0..300 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert!(g.hp < 100, "long fall hurts: {}", g.hp);
+    }
+    #[test]
+    fn sand_falls_when_unsupported() {
+        let mut g = flat_game();
+        g.world.set(55, 95, Tile::Sand);
+        for _ in 0..120 {
+            g.step(Input::default(), 1.0 / 60.0);
+        }
+        assert_eq!(g.world.get(55, 99), Tile::Sand);
+        assert_eq!(g.world.get(55, 95), Tile::Air);
     }
 }

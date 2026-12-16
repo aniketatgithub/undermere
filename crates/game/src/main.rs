@@ -25,6 +25,12 @@ fn main() {
     .expect("create window");
     window.set_target_fps(60);
     let mut buffer = vec![0u32; VIEW_W * PX * VIEW_H * PX];
+    let (mut cam_x, mut cam_y) = {
+        let (pcx, pcy) = game.player.center();
+        (pcx - VIEW_W as f32 / 2.0, pcy - VIEW_H as f32 / 2.0 - 2.5)
+    };
+    let mut prev_hp = game.hp;
+    let mut shake = 0.0f32;
     while window.is_open() && !window.is_key_down(Key::Escape) {
         for (i, key) in [
             Key::Key1,
@@ -46,20 +52,22 @@ fn main() {
             }
         }
         if window.is_key_pressed(Key::F5, minifb::KeyRepeat::No) {
-            let _ = std::fs::write("undermere-save.bin", game.world.save());
+            let _ = std::fs::write("undermere-save.bin", game.save());
         }
         if window.is_key_pressed(Key::F9, minifb::KeyRepeat::No) {
             if let Ok(bytes) = std::fs::read("undermere-save.bin") {
-                if let Some(world) = undermere_core::World::load(&bytes) {
+                if let Some(loaded) = Game::load(&bytes) {
+                    game = loaded;
+                } else if let Some(world) = undermere_core::World::load(&bytes) {
                     let (sx, sy) = world.spawn();
                     game.world = world;
                     game.player = undermere_core::Body::new(sx - 0.4, sy, 0.8, 1.8);
                 }
+                let (pcx, pcy) = game.player.center();
+                cam_x = pcx - VIEW_W as f32 / 2.0;
+                cam_y = pcy - VIEW_H as f32 / 2.0 - 2.5;
             }
         }
-        let (pcx, pcy) = game.player.center();
-        let cam_x = pcx - VIEW_W as f32 / 2.0;
-        let cam_y = pcy - VIEW_H as f32 / 2.0 - 2.5;
         let (mx, my) = window.get_mouse_pos(MouseMode::Clamp).unwrap_or((0.0, 0.0));
         let mouse_wx = cam_x + mx / PX as f32;
         let mouse_wy = cam_y + my / PX as f32;
@@ -99,15 +107,29 @@ fn main() {
             },
         };
         game.step(input, 1.0 / 60.0);
+        if game.hp < prev_hp {
+            shake = 0.35;
+        }
+        prev_hp = game.hp;
+        shake = (shake - 1.0 / 60.0).max(0.0);
+        // Smooth camera with velocity lookahead; mouse mapping next frame
+        // uses this same camera, so aim and render never disagree.
         let (pcx, pcy) = game.player.center();
-        let rgb = render_rgb(
-            &game,
-            pcx - VIEW_W as f32 / 2.0,
-            pcy - VIEW_H as f32 / 2.0 - 2.5,
-            VIEW_W,
-            VIEW_H,
-            PX,
-        );
+        let target_x = pcx + game.player.vx * 0.35 - VIEW_W as f32 / 2.0;
+        let target_y = pcy + game.player.vy * 0.12 - VIEW_H as f32 / 2.0 - 2.5;
+        cam_x += (target_x - cam_x) * 0.12;
+        cam_y += (target_y - cam_y) * 0.10;
+        let sh_x = if shake > 0.0 {
+            (game.tick as f32 * 2.7).sin() * shake * 0.4
+        } else {
+            0.0
+        };
+        let sh_y = if shake > 0.0 {
+            (game.tick as f32 * 3.1).cos() * shake * 0.3
+        } else {
+            0.0
+        };
+        let rgb = render_rgb(&game, cam_x + sh_x, cam_y + sh_y, VIEW_W, VIEW_H, PX);
         for (i, px) in buffer.iter_mut().enumerate() {
             let o = i * 3;
             *px = ((rgb[o] as u32) << 16) | ((rgb[o + 1] as u32) << 8) | rgb[o + 2] as u32;
