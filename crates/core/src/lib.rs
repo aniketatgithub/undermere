@@ -48,6 +48,7 @@ pub enum Tile {
     Bedrock = 13,
     Glass = 14,
     Brick = 15,
+    Workbench = 16,
 }
 
 impl Tile {
@@ -68,6 +69,7 @@ impl Tile {
             13 => Tile::Bedrock,
             14 => Tile::Glass,
             15 => Tile::Brick,
+            16 => Tile::Workbench,
             _ => Tile::Air,
         }
     }
@@ -75,14 +77,17 @@ impl Tile {
         // Tree trunks/canopies and torches are walk-through (genre standard:
         // trees are background objects you chop, not walls). Planks/brick
         // are the solid building materials.
-        !matches!(self, Tile::Air | Tile::Torch | Tile::Wood | Tile::Leaves)
+        !matches!(
+            self,
+            Tile::Air | Tile::Torch | Tile::Wood | Tile::Leaves | Tile::Workbench
+        )
     }
     pub fn hardness(self) -> f32 {
         match self {
             Tile::Air | Tile::Torch => 0.0,
             Tile::Leaves => 0.15,
             Tile::Grass | Tile::Dirt | Tile::Sand => 0.4,
-            Tile::Wood | Tile::Planks => 0.8,
+            Tile::Wood | Tile::Planks | Tile::Workbench => 0.8,
             Tile::Stone | Tile::CopperOre => 1.2,
             Tile::IronOre | Tile::Brick | Tile::Glass => 1.6,
             Tile::Deepstone | Tile::Glowcrystal => 2.4,
@@ -116,6 +121,7 @@ impl Tile {
             Tile::Bedrock => "bedrock",
             Tile::Glass => "glass",
             Tile::Brick => "brick",
+            Tile::Workbench => "workbench",
         }
     }
     /// Base RGB color; the renderer shades it by light level and adds
@@ -138,6 +144,7 @@ impl Tile {
             Tile::Bedrock => (45, 45, 52),
             Tile::Glass => (190, 225, 235),
             Tile::Brick => (165, 80, 70),
+            Tile::Workbench => (150, 104, 58),
         }
     }
 }
@@ -976,6 +983,29 @@ impl Inventory {
             None
         }
     }
+    /// Remove up to `count` of `tile` across slots. Returns how many were
+    /// actually removed; callers that need all-or-nothing check `count`
+    /// first (crafting does).
+    pub fn remove(&mut self, tile: Tile, mut count: u32) -> u32 {
+        let mut removed = 0;
+        for slot in self.slots.iter_mut() {
+            if count == 0 {
+                break;
+            }
+            if let Some((t, c)) = slot {
+                if *t == tile {
+                    let take = (*c).min(count);
+                    *c -= take;
+                    count -= take;
+                    removed += take;
+                    if *c == 0 {
+                        *slot = None;
+                    }
+                }
+            }
+        }
+        removed
+    }
     pub fn count(&self, tile: Tile) -> u32 {
         self.slots
             .iter()
@@ -991,6 +1021,103 @@ impl Default for Inventory {
     }
 }
 
+/// Pickaxe tier: multiplies dig power. Crafted at a workbench; the
+/// starting tool is tier 0 so early digging matches the pre-crafting game.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+pub enum PickTier {
+    #[default]
+    Starter = 0,
+    Stone = 1,
+    Iron = 2,
+}
+impl PickTier {
+    pub fn dig_multiplier(self) -> f32 {
+        match self {
+            PickTier::Starter => 1.0,
+            PickTier::Stone => 1.8,
+            PickTier::Iron => 2.8,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            PickTier::Starter => "starter pick",
+            PickTier::Stone => "stone pickaxe",
+            PickTier::Iron => "iron pickaxe",
+        }
+    }
+    fn from_u8(v: u8) -> PickTier {
+        match v {
+            1 => PickTier::Stone,
+            2 => PickTier::Iron,
+            _ => PickTier::Starter,
+        }
+    }
+}
+
+/// One crafting recipe as data. Exactly one of `output` / `tool` is set.
+#[derive(Clone, Copy, Debug)]
+pub struct Recipe {
+    pub name: &'static str,
+    pub inputs: &'static [(Tile, u32)],
+    pub output: Option<(Tile, u32)>,
+    pub tool: Option<PickTier>,
+    pub needs_workbench: bool,
+}
+
+/// All recipes, in the order the client lists them (keys C then 1-7 in
+/// the client, or Input.craft with an index into this table).
+pub const RECIPES: &[Recipe] = &[
+    Recipe {
+        name: "planks",
+        inputs: &[(Tile::Wood, 1)],
+        output: Some((Tile::Planks, 4)),
+        tool: None,
+        needs_workbench: false,
+    },
+    Recipe {
+        name: "torches",
+        inputs: &[(Tile::Wood, 1), (Tile::Leaves, 2)],
+        output: Some((Tile::Torch, 4)),
+        tool: None,
+        needs_workbench: false,
+    },
+    Recipe {
+        name: "workbench",
+        inputs: &[(Tile::Planks, 4)],
+        output: Some((Tile::Workbench, 1)),
+        tool: None,
+        needs_workbench: false,
+    },
+    Recipe {
+        name: "stone pickaxe",
+        inputs: &[(Tile::Stone, 3), (Tile::Planks, 2)],
+        output: None,
+        tool: Some(PickTier::Stone),
+        needs_workbench: true,
+    },
+    Recipe {
+        name: "iron pickaxe",
+        inputs: &[(Tile::IronOre, 3), (Tile::Planks, 2)],
+        output: None,
+        tool: Some(PickTier::Iron),
+        needs_workbench: true,
+    },
+    Recipe {
+        name: "bricks",
+        inputs: &[(Tile::Stone, 2)],
+        output: Some((Tile::Brick, 2)),
+        tool: None,
+        needs_workbench: true,
+    },
+    Recipe {
+        name: "glass",
+        inputs: &[(Tile::Sand, 2)],
+        output: Some((Tile::Glass, 2)),
+        tool: None,
+        needs_workbench: true,
+    },
+];
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Input {
     pub left: bool,
@@ -1004,6 +1131,9 @@ pub struct Input {
     pub place_wall: Option<(i32, i32)>,
     /// Attack toward this world position.
     pub attack: Option<(f32, f32)>,
+    /// Craft RECIPES[index] this tick, if ingredients (and workbench
+    /// proximity, when the recipe needs it) allow.
+    pub craft: Option<usize>,
 }
 
 pub struct Game {
@@ -1024,6 +1154,8 @@ pub struct Game {
     pub facing: f32,
     pub breath: f32,
     pub swing_count: u64,
+    pub pick: PickTier,
+    pub crafts_made: u64,
     jump_buffer: f32,
     prev_jump: bool,
     jump_cut_done: bool,
@@ -1056,6 +1188,8 @@ impl Game {
             facing: 1.0,
             breath: BREATH_SECONDS,
             swing_count: 0,
+            pick: PickTier::Starter,
+            crafts_made: 0,
             jump_buffer: 0.0,
             prev_jump: false,
             jump_cut_done: false,
@@ -1106,12 +1240,67 @@ impl Game {
             .unwrap_or(false)
     }
 
+    /// A workbench tile within 4 tiles of the player center.
+    pub fn near_workbench(&self) -> bool {
+        let (px, py) = self.player.center();
+        let (cx, cy) = (px.floor() as i32, py.floor() as i32);
+        (-4..=4).any(|dy| (-4..=4).any(|dx| self.world.get(cx + dx, cy + dy) == Tile::Workbench))
+    }
+    pub fn can_craft(&self, recipe: &Recipe) -> bool {
+        if recipe.needs_workbench && !self.near_workbench() {
+            return false;
+        }
+        if let Some(tier) = recipe.tool {
+            if tier <= self.pick {
+                return false; // never downgrade or re-buy the same tool
+            }
+        }
+        recipe
+            .inputs
+            .iter()
+            .all(|(t, c)| self.inventory.count(*t) >= *c)
+    }
+    /// Craft RECIPES[index]. All-or-nothing: on failure nothing is
+    /// consumed. Returns true when the craft happened.
+    pub fn craft(&mut self, index: usize) -> bool {
+        let Some(recipe) = RECIPES.get(index) else {
+            return false;
+        };
+        if !self.can_craft(recipe) {
+            return false;
+        }
+        for (t, c) in recipe.inputs {
+            self.inventory.remove(*t, *c);
+        }
+        if let Some((tile, count)) = recipe.output {
+            let left = self.inventory.add(tile, count);
+            if left > 0 {
+                // Full inventory: drop the overflow at the player's feet
+                // rather than deleting crafted items.
+                let (px, py) = self.player.center();
+                self.drops.push(Drop {
+                    tile,
+                    body: Body::new(px - 0.25, py - 0.25, 0.5, 0.5),
+                    count: left,
+                });
+            }
+        }
+        if let Some(tier) = recipe.tool {
+            self.pick = tier;
+        }
+        self.crafts_made += 1;
+        true
+    }
+
     pub fn step(&mut self, input: Input, dt: f32) {
         if dt <= 0.0 {
             return;
         }
         let dt = dt.min(1.0 / 20.0); // clamp hitches; physics substeps inside
         self.tick += 1;
+        if let Some(index) = input.craft {
+            self.craft(index);
+        }
         let was_ground = self.player.on_ground;
         let in_water = self.in_water();
         // --- Player movement: acceleration + friction, never velocity snaps,
@@ -1241,7 +1430,7 @@ impl Game {
                     if self.swing_timer <= 0.0 {
                         self.swing_timer = SWING_TIME;
                         self.swing_count += 1;
-                        self.dig_progress += SWING_TIME * 2.2;
+                        self.dig_progress += SWING_TIME * 2.2 * self.pick.dig_multiplier();
                         if self.dig_progress >= tile.hardness() {
                             self.world.set(tx, ty, Tile::Air);
                             let drop_tile = if tile == Tile::Grass {
@@ -1566,6 +1755,7 @@ impl Game {
                 }
             }
         }
+        out.push(self.pick as u8);
         out
     }
     pub fn load(bytes: &[u8]) -> Option<Game> {
@@ -1617,6 +1807,10 @@ impl Game {
         g.hp = hp.clamp(1, g.max_hp);
         g.tick = tick;
         g.inventory = inventory;
+        // Trailing pick-tier byte (absent in pre-crafting saves).
+        if let Some(&b) = bytes.get(o) {
+            g.pick = PickTier::from_u8(b);
+        }
         g.enemies.clear();
         g.drops.clear();
         Some(g)
@@ -2038,6 +2232,24 @@ fn tile_pixel(
                 let core = 1.0 - (dx.abs() / 3.2);
                 let c = mix((240, 110, 30), (255, 220, 120), core);
                 (c, 0.95)
+            } else {
+                ((0, 0, 0), 0.0)
+            }
+        }
+        Tile::Workbench => {
+            // Table: thick top with tool marks, two legs, transparent
+            // surround so it reads as furniture, not a solid block.
+            if (6..=8).contains(&v) {
+                let mark = if (u == 4 || u == 11) && v == 7 {
+                    0.72
+                } else {
+                    0.95 + n * 0.18
+                };
+                (shade((166, 118, 66), mark), 1.0)
+            } else if v > 8 && (u == 2 || u == 3 || u == 12 || u == 13) {
+                (shade((122, 84, 46), 0.9 + n * 0.2), 1.0)
+            } else if v == 12 && (4..=11).contains(&u) {
+                (shade((140, 98, 54), 0.9 + n * 0.2), 1.0)
             } else {
                 ((0, 0, 0), 0.0)
             }
@@ -4228,5 +4440,96 @@ mod tests {
             }
         }
         assert!(diff < 50, "regional vs full light diffs: {diff}");
+    }
+
+    #[test]
+    fn crafting_planks_torches_and_workbench() {
+        let mut g = Game::new(7, 200, 120);
+        g.inventory = Inventory {
+            slots: vec![None; 50],
+            selected: 0,
+        };
+        g.inventory.add(Tile::Wood, 3);
+        g.inventory.add(Tile::Leaves, 2);
+        assert!(g.craft(0), "planks");
+        assert_eq!(g.inventory.count(Tile::Wood), 2);
+        assert_eq!(g.inventory.count(Tile::Planks), 4);
+        assert!(g.craft(1), "torches");
+        assert_eq!(g.inventory.count(Tile::Torch), 4);
+        assert!(g.craft(2), "workbench");
+        assert_eq!(g.inventory.count(Tile::Workbench), 1);
+        assert_eq!(g.crafts_made, 3);
+    }
+    #[test]
+    fn crafting_is_all_or_nothing_and_needs_workbench() {
+        let mut g = Game::new(7, 200, 120);
+        g.inventory = Inventory {
+            slots: vec![None; 50],
+            selected: 0,
+        };
+        g.inventory.add(Tile::Stone, 3);
+        g.inventory.add(Tile::Planks, 2);
+        // No workbench nearby: stone pickaxe refused, nothing consumed.
+        assert!(!g.craft(3));
+        assert_eq!(g.inventory.count(Tile::Stone), 3);
+        assert_eq!(g.pick, PickTier::Starter);
+        // Place a workbench next to the player: now it crafts.
+        let (px, py) = g.player.center();
+        g.world
+            .set(px.floor() as i32 + 1, py.floor() as i32, Tile::Workbench);
+        assert!(g.near_workbench());
+        assert!(g.craft(3));
+        assert_eq!(g.pick, PickTier::Stone);
+        assert_eq!(g.inventory.count(Tile::Stone), 0);
+        // Re-crafting the same tier is refused even with ingredients.
+        g.inventory.add(Tile::Stone, 3);
+        g.inventory.add(Tile::Planks, 2);
+        assert!(!g.craft(3));
+        assert_eq!(g.inventory.count(Tile::Stone), 3);
+        // Bad index is a no-op.
+        assert!(!g.craft(999));
+    }
+    #[test]
+    fn better_pick_digs_faster() {
+        // Same stone block, same swings: iron pick breaks it in fewer
+        // swings than the starter pick.
+        let swings_to_break = |tier: PickTier| {
+            let mut g = Game::new(7, 200, 120);
+            g.pick = tier;
+            let (px, py) = g.player.center();
+            let (tx, ty) = (px.floor() as i32 + 2, py.floor() as i32);
+            g.world.set(tx, ty, Tile::Stone);
+            let mut swings = 0;
+            for _ in 0..600 {
+                if g.world.get(tx, ty) == Tile::Air {
+                    break;
+                }
+                let before = g.swing_count;
+                g.step(
+                    Input {
+                        dig: Some((tx, ty)),
+                        ..Default::default()
+                    },
+                    1.0 / 60.0,
+                );
+                if g.swing_count > before {
+                    swings += 1;
+                }
+            }
+            assert_eq!(g.world.get(tx, ty), Tile::Air, "never broke");
+            swings
+        };
+        let starter = swings_to_break(PickTier::Starter);
+        let stone = swings_to_break(PickTier::Stone);
+        let iron = swings_to_break(PickTier::Iron);
+        assert!(stone < starter, "stone {stone} !< starter {starter}");
+        assert!(iron < stone, "iron {iron} !< stone {stone}");
+    }
+    #[test]
+    fn pick_tier_survives_save_load() {
+        let mut g = Game::new(7, 200, 120);
+        g.pick = PickTier::Iron;
+        let loaded = Game::load(&g.save()).expect("load");
+        assert_eq!(loaded.pick, PickTier::Iron);
     }
 }

@@ -28,7 +28,28 @@ cargo run --release -p undermere -- 12345   # your own seed
 | Right mouse | Place selected block |
 | Shift + right mouse | Place background wall |
 | 1-0 | Hotbar slot |
+| Hold C + 1-7 | Craft (see below) |
 | F5 / F9 | Save / load world |
+
+
+## Crafting
+
+Hold **C** and press a number. Recipes are data in the core (`RECIPES`),
+crafting is all-or-nothing, and better pickaxes dig measurably faster
+(stone 1.8x, iron 2.8x the starter pick).
+
+| Key | Recipe | Needs |
+|---|---|---|
+| C+1 | 1 wood -> 4 planks | anywhere |
+| C+2 | 1 wood + 2 leaves -> 4 torches | anywhere |
+| C+3 | 4 planks -> workbench | anywhere |
+| C+4 | 3 stone + 2 planks -> stone pickaxe | near a placed workbench |
+| C+5 | 3 iron ore + 2 planks -> iron pickaxe | near a placed workbench |
+| C+6 | 2 stone -> 2 bricks | near a placed workbench |
+| C+7 | 2 sand -> 2 glass | near a placed workbench |
+
+Place the workbench from your hotbar like any block; it is furniture you
+can walk past. Your pickaxe tier is saved with the game.
 
 ## What is in v0.3
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 - 2026-12-16
+- Crafting v1 (closes #1): recipes as data in the core (RECIPES table),
+  Input.craft action, all-or-nothing ingredient consumption, overflow
+  drops at the player's feet instead of vanishing.
+- New workbench tile (placeable furniture, procedural table sprite);
+  stone/iron/brick/glass recipes require standing near one.
+- Pickaxe tiers: starter, stone (1.8x dig power), iron (2.8x), crafted
+  at the workbench, never downgraded, persisted in saves (old saves
+  without the tier byte still load).
+- Client: hold C + 1-7 crafts. 31 core tests (4 new crafting tests,
+  including measured swings-to-break per tier).
+
 ## 0.5.0 - 2026-12-16
 - Truthful audit pass (see GAMEPLAY_QA.md / QA.md run 3, measured with the
   new `audit_probe` example, prior claims re-measured not trusted).

@@ -97,3 +97,11 @@ feet blocked, far-aim whiff, sand deleted torches, 11ms light hitch).
 All fixed; regional light/water/sand; minimap; 27 tests. Visual overall
 honest 63/100 (run1 55). Gaps: crafting, mana, NPCs, biomes, boss,
 multiplayer, mod API, minimap explored persistence.
+
+## v0.6.0 crafting (2026-12-16, closes #1)
+RECIPES table in core: planks/torches/workbench anywhere; stone pick
+(1.8x dig), iron pick (2.8x), bricks, glass near placed Workbench tile
+(16, walk-through furniture, table sprite). Input.craft, client hold
+C+1-7. All-or-nothing, overflow drops, pick tier in save (trailing
+byte, old saves load). 31 tests, clippy/fmt clean.
+Next queue: benchmarks (#2), multiplayer design (#3), mod API, biomes.
