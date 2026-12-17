@@ -9,6 +9,8 @@
 #![allow(clippy::manual_is_multiple_of)]
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+pub mod net;
+
 use std::collections::VecDeque;
 
 /// Tiles are addressed in tile units; entities use fractional tile units.

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.13.0 - 2026-12-17
+- Multiplayer design and protocol core (closes #3): new
+  `docs/MULTIPLAYER.md` designs the authoritative-server model grounded
+  in the actual core: fixed 60 Hz tick (the rate DAY_LENGTH_TICKS
+  already assumes), 32x32-tile chunks (default world is 75x19), radius-3
+  subscription covering 224x224 tiles, delta sync, client prediction
+  limited to own movement and optimistic dig/place, UNDM2/UNDG1 save
+  compatibility with a planned UNDS1 server container, an anti-cheat
+  boundary where clients send only Input intent, TCP-first transport
+  rationale with QUIC as the measured-later option, and a phased roadmap
+  to 100-player worlds. Joining clients generate the baseline world from
+  the seed locally (worldgen is deterministic) and receive only deltas,
+  so an untouched chunk costs 23 bytes on the wire.
+- New `undermere_core::net` module, zero dependencies, no sockets:
+  ChunkCoord mapping, chunks_in_radius subscription coverage clamped to
+  the world grid, CellState/extract_chunk snapshots, and ChunkDelta
+  diff/encode/decode/apply with a versioned UNDP wire format (5 bytes
+  per changed cell; a one-tile dig is 28 bytes before framing).
+  Decoding and applying validate everything before writing, so malformed
+  or out-of-bounds deltas are rejected whole, never panics or partial
+  writes. Light is not synced; clients relight regionally as in
+  single-player.
+- 45 core tests (8 new: wire roundtrip, empty delta, malformed-byte
+  rejection, chunk coordinate mapping, radius coverage at centre, edges
+  and corners, diff-then-apply reproducing the target buffer,
+  out-of-bounds apply rejection without partial writes, world apply
+  with edge-padding rejection).
+
 ## 0.12.0 - 2026-12-17
 - Pinned bench checksums in CI (closes #16): `World::checksum()` in
   the core is now the single checksum definition (FNV-1a over

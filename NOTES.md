@@ -160,3 +160,19 @@ seed7 2400x600 generated 5971547061282866151 + relit sky9
 937517181399992344 + single-cell sensitivity. 37 core tests.
 Open: #3 multiplayer design, #11-15 visual-qa.
 Next: multiplayer design (#3) or visual-qa #11 trees.
+
+## v0.13.0 multiplayer design + protocol core (2026-12-17, closes #3)
+docs/MULTIPLAYER.md: authoritative server, fixed 60Hz tick, 32x32 chunks
+(2400x600 = 75x19), radius-3 subscription (224x224 tiles), delta sync,
+prediction = own movement + optimistic dig/place only, UNDM2 world
+unchanged + planned UNDS1 server container, Input-only trust boundary,
+TCP-first transport (QUIC later if HoL blocking measured), phased roadmap
+to 100 bots. Key trick: deterministic worldgen means join = seed +
+diff vs generated baseline; untouched chunk = 23-byte empty delta.
+crates/core/src/net.rs (zero dep, no sockets): ChunkCoord,
+chunks_in_radius clamped, CellState/extract_chunk, ChunkDelta
+diff/encode/decode/apply, UNDP v1 wire format 5B/cell, strict decode +
+validate-before-write apply (NetError, no panics/partial writes), light
+never synced. 45 core tests (8 new), clippy/fmt clean.
+Next: phase 1 headless server crate skeleton (follow-up issue), or
+visual-qa #11 trees.

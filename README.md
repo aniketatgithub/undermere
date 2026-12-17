@@ -61,21 +61,24 @@ pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
-## What is in v0.11
+## What is in v0.13
 
-- Arrow-key crafting: Up/Down move a gold-outlined selection in the
-  crafting menu (distinct from the blue mouse hover, wraps at both
-  ends, resets when the menu closes) and Enter crafts the selected
-  row under the same craftability rules as clicks and number keys.
-  Selection state lives in the core next to hover, so renderer,
-  client and tests agree.
-- v0.10 compacted the panel (352 virtual px, result/ingredient icons,
-  bench check/X); v0.9 added click-to-craft with hover, panel geometry
-  in core constants shared by renderer and client hit-test.
-- v0.8 added the crafting menu itself (have/need counts, blockers,
-  owned tiers, number-key crafting, core-rendered 3x5 bitmap font);
-  v0.7 was the benchmark harness (below); v0.6 crafting and pickaxe
-  tiers; v0.4/v0.5 gameplay-fidelity and truthful-audit passes.
+- Multiplayer design and protocol core (closes #3): `docs/MULTIPLAYER.md`
+  lays out the authoritative-server model (fixed 60 Hz tick, 32x32-tile
+  chunk streaming, delta sync, client prediction scope, save
+  compatibility, anti-cheat boundary, transport rationale, phased
+  roadmap to 100-player worlds), and `undermere_core::net` ships the
+  deterministic, zero-dependency half of it: chunk coordinates and
+  subscription coverage, versioned binary tile-delta encode/decode, and
+  diff/apply helpers a future server crate builds on. No sockets yet;
+  joining clients will generate the baseline world from the seed locally
+  and receive only the differences, so a fresh world joins for about a
+  kilobyte of deltas.
+- v0.12 pinned worldgen/lighting checksums in CI; v0.11 added arrow-key
+  crafting navigation; v0.10 compacted the crafting panel; v0.9
+  click-to-craft; v0.8 the crafting menu; v0.7 the benchmark harness;
+  v0.6 crafting and pickaxe tiers; v0.4/v0.5 gameplay-fidelity and
+  truthful-audit passes.
 
 
 ## Benchmarks
@@ -145,7 +148,8 @@ atlas caching, like real play does.
 
 ```
 crates/core   deterministic simulation: worldgen, tiles, physics, liquids,
-              lighting, enemies, inventory, save/load, software renderer
+              lighting, enemies, inventory, save/load, software renderer,
+              multiplayer protocol primitives (net: chunks + tile deltas)
 crates/game   window + input client over the core
 ```
 
@@ -160,7 +164,8 @@ cargo run -p undermere-core --example demo_frames -- frames
 
 ## Roadmap
 
-- Multiplayer: authoritative server, chunk streaming, 100-player worlds
+- Multiplayer: design + protocol core shipped in v0.13 (docs/MULTIPLAYER.md);
+  next is the headless server crate, then client net mode, 100-player worlds
 - Mod API: data-driven tiles/items/enemies plus scripting
 - Crafting tiers, tools and armor, bosses, biomes, weather
 - Larger world sizes (4800x1200 already generates in ~0.53s; see Benchmarks)
