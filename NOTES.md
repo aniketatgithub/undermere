@@ -176,3 +176,23 @@ validate-before-write apply (NetError, no panics/partial writes), light
 never synced. 45 core tests (8 new), clippy/fmt clean.
 Next: phase 1 headless server crate skeleton (follow-up issue), or
 visual-qa #11 trees.
+
+## v0.14.0 headless server (2026-12-17, closes #21)
+crates/server (undermere-server, std-only, core untouched): TCP
+length-prefixed frames, join handshake w/ version refusal,
+welcome seed/dims/spawn/radius, baseline deltas per subscribed
+chunk (radius 3 default, hard cap 49), fixed 60Hz sim tick
+(wall rate configurable for tests), held input applied <=1/tick,
+movement from intent w/ core constants+Body, dig reach/swing/
+hardness/pick validated (tile straight to inventory, drops are
+phase 3), place reach/adjacency/overlap/inventory validated,
+reason-coded rejects, water/sand regional around players,
+per-tick chunk diff fan-out to subscribers, own-position frame
+each tick. Caps: frame 64KiB, name 32, max players, bounded
+reads, 4MiB slow-consumer out buffer. 3 bot socket tests
+(join/dig/place, same-chunk vs distant isolation, malformed +
+version refusal). CI runs server tests. Run: cargo run
+--release -p undermere-server -- --port 7777 --seed 7.
+Open: #11-15 visual-qa. Next: client net mode (phase 2) or
+visual-qa #11 trees. NOTE: check open PRs/claims before
+shipping queue items (duskswarm lesson this run).

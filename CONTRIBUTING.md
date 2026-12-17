@@ -1,13 +1,14 @@
 # Contributing
 
 Undermere is a deterministic, headless Rust simulation core
-(`crates/core`, zero dependencies) plus a thin window client
-(`crates/game`). What the tests render is what the game renders.
+(`crates/core`, zero dependencies), a thin window client
+(`crates/game`), and a headless multiplayer server (`crates/server`). What the tests render is what the game renders.
 
 ## Setup
 
 ```sh
 cargo test -p undermere-core        # sim tests, no window needed
+cargo test -p undermere-server      # bot clients over real sockets
 cargo run --release -p undermere    # play
 ```
 

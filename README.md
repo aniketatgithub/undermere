@@ -61,6 +61,26 @@ pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
+## What is in v0.14
+
+- Multiplayer phase 1 (closes #21): `crates/server` is a headless
+  authoritative server. TCP with length-prefixed frames, join
+  handshake with protocol-version refusal, chunk subscription
+  (radius 3 by default, hard-capped at 49 chunks) streaming baseline
+  deltas diffed against the world each client generates locally from
+  the seed, a fixed 60 Hz tick stepping every player's body from
+  input intent only, server-validated dig (reach, hardness timing,
+  pick tier) and place (reach, adjacency, inventory), and per-tick
+  `ChunkDelta` broadcast to each changed chunk's subscribers.
+  Malformed frames and version mismatches are refused without
+  touching the world; input is capped at one applied input per
+  player per tick. Bot clients in `crates/server/tests/bot.rs` join,
+  dig, place, walk two chunks away and verify delta isolation over
+  real sockets. No graphical client net mode or persistence yet
+  (phases 2 and 4 in docs/MULTIPLAYER.md).
+- v0.13 added the multiplayer design and protocol core; v0.12 pinned
+  worldgen/lighting checksums in CI.
+
 ## What is in v0.13
 
 - Multiplayer design and protocol core (closes #3): `docs/MULTIPLAYER.md`
@@ -70,7 +90,7 @@ can walk past. Your pickaxe tier is saved with the game.
   roadmap to 100-player worlds), and `undermere_core::net` ships the
   deterministic, zero-dependency half of it: chunk coordinates and
   subscription coverage, versioned binary tile-delta encode/decode, and
-  diff/apply helpers a future server crate builds on. No sockets yet;
+  diff/apply helpers the server crate now builds on.
   joining clients will generate the baseline world from the seed locally
   and receive only the differences, so a fresh world joins for about a
   kilobyte of deltas.
@@ -151,6 +171,7 @@ crates/core   deterministic simulation: worldgen, tiles, physics, liquids,
               lighting, enemies, inventory, save/load, software renderer,
               multiplayer protocol primitives (net: chunks + tile deltas)
 crates/game   window + input client over the core
+crates/server headless authoritative multiplayer server (phase 1)
 ```
 
 The core has no I/O and no rendering dependencies, so AI contributors and CI
@@ -158,14 +179,16 @@ can verify every system headlessly. Run the tests:
 
 ```sh
 cargo test -p undermere-core
+cargo test -p undermere-server   # bot clients over real sockets
+cargo run --release -p undermere-server -- --port 7777 --seed 7
 cargo run --release -p undermere-core --example bench
 cargo run -p undermere-core --example demo_frames -- frames
 ```
 
 ## Roadmap
 
-- Multiplayer: design + protocol core shipped in v0.13 (docs/MULTIPLAYER.md);
-  next is the headless server crate, then client net mode, 100-player worlds
+- Multiplayer: design + protocol core v0.13, headless server v0.14
+  (docs/MULTIPLAYER.md); next is client net mode, then 100-player worlds
 - Mod API: data-driven tiles/items/enemies plus scripting
 - Crafting tiers, tools and armor, bosses, biomes, weather
 - Larger world sizes (4800x1200 already generates in ~0.53s; see Benchmarks)

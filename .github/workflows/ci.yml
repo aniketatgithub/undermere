@@ -13,4 +13,5 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p undermere-core
+      - run: cargo test -p undermere-server
       - run: cargo check -p undermere

@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.14.0 - 2026-12-17
+- Multiplayer phase 1: headless server crate (closes #21).
+  `crates/server` (`undermere-server`) owns the one true world plus
+  per-player Body + inventory and speaks TCP with length-prefixed
+  frames, standard library only; the core stays zero-dependency.
+  Join handshake checks protocol version (clean refusal with a
+  message on mismatch) and replies with seed, dimensions, spawn and
+  view radius so clients generate the baseline world locally, then
+  streams one baseline ChunkDelta per subscribed chunk diffed
+  against that baseline (empty, 23 bytes, for untouched chunks).
+  Subscription follows the server-side player position via
+  net::chunks_in_radius, default radius 3, hard-capped at 49 chunks
+  whatever the config asks; newly entered chunks stream as the
+  player moves.
+- Fixed 60 Hz simulation tick (wall-clock rate configurable for
+  tests, simulated step never changes). Clients send input intent
+  only; the latest input is held intent applied at most once per
+  tick. Movement uses the single-player constants and Body physics.
+  Digging enforces reach, swing timing, tile hardness and pick
+  tier server-side and pays the tile into the digger's inventory
+  (drop entities are phase 3); placing enforces reach, adjacency,
+  no-overlap and server-side inventory. Refused intents get a
+  reason-coded reject frame. Water and sand step regionally around
+  players. Per tick, changed chunks are diffed once and the delta
+  fanned out to that chunk's subscribers; each client also gets
+  its authoritative position every tick.
+- Trust boundary: frame size cap, name length cap, max players,
+  bounded reads per tick, slow-consumer output cap. Malformed
+  frames drop the connection without changing the world.
+- Run it: cargo run --release -p undermere-server -- --port 7777
+  --seed 7 (also --width/--height/--radius/--max-players).
+- 3 bot integration tests over real sockets (join + baseline
+  deltas + out-of-reach refusal + dig delta + inventory-validated
+  place; same-chunk vs two-chunks-away delta isolation;
+  malformed frames and version mismatch refused, server unharmed)
+  plus the 45 core tests. CI now runs the server tests too.
+
 ## 0.13.0 - 2026-12-17
 - Multiplayer design and protocol core (closes #3): new
   `docs/MULTIPLAYER.md` designs the authoritative-server model grounded

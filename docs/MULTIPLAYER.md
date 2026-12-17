@@ -1,9 +1,12 @@
 # Multiplayer design
 
-Status: design plus protocol primitives (v0.13.0, closes #3). No sockets
-ship yet. The deterministic half of the protocol lives in
-`undermere_core::net`; this document is the contract a future server crate
-is built against. Target: 100-player worlds on one self-hosted server.
+Status: phase 1 shipped (v0.14.0, closes #21): `crates/server` is a
+headless authoritative server over TCP with length-prefixed frames,
+join handshake, chunk subscription with baseline deltas, a fixed
+60 Hz tick and per-tick delta broadcast, proven by bot clients in
+`crates/server/tests/bot.rs`. The design below (v0.13.0, closes #3)
+remains the contract later phases build against. Target: 100-player
+worlds on one self-hosted server.
 
 Undermere is an original game. It is not affiliated with any other
 dig-and-build title, and nothing in this design copies another game's
@@ -260,7 +263,7 @@ goal is that cheating cannot change the world or other players' state.
   chunk coordinates and subscription coverage, versioned delta
   encode/decode, diff/apply helpers, all unit-tested in the core. No
   sockets, no new dependencies.
-- Phase 1: headless server crate skeleton (`crates/server`): TCP
+- Phase 1 (v0.14.0, done): headless server crate (`crates/server`): TCP
   listener, length-prefixed framing, join handshake (protocol version,
   name, seed/dimensions reply), chunk subscription with baseline deltas,
   fixed 60 Hz tick loop, per-tick delta broadcast, and a bot client in
