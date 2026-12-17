@@ -213,3 +213,57 @@ from v0.2.0 (20:36Z) while HEAD is v0.3.0 boss waves/chests — GIF is
 stale and does not show boss/chest visuals; refresh on next duskswarm
 pass. No legal-risk issues in either repo: all art original procedural,
 comparison by measurement/description only.
+
+## Run 5 — 2026-12-16 (v0.7.0, 99a1cc8)
+
+Method: `cargo test --release -p undermere-core` (31/31 pass) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+`docs/qa/*.png`. v0.7.0 was a benchmark harness + README numbers only
+(no renderer change), and the measurement confirms it: all six scenes
+(surface day/night, cave, water, combat dusk, building) are
+**pixel-identical** to the committed renders — 0 differing pixels,
+mean abs diff 0.0 in every scene. No visual regression, no visual gain.
+
+Perf: render 1280x720 steady 8.5ms/frame (first scene 22.2ms cold,
+others 9.6-16.6ms while caches warm), sim step 500 enemies
+0.215ms/step. Distinct colors 3,555 (combat dusk) to 13,443
+(building). Water settle: 141 cells, unchanged. Palette sampling of
+our own renders: noon surface still 18.5% near-black pixels
+(luminance <18; top colors RGB(3,2,1), RGB(7,7,8)), cave 72.5%
+near-black (correct), night surface 37.8%.
+
+### Scores /100 (unchanged build => unchanged scores, re-verified)
+
+Overall **63/100**, same per-category scores as run 4 (Tiles 66,
+Autotile 58, Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 68,
+Grading 72, Particles 52, UI text 50). Scenes 01 and 05 inspected
+visually: floating rectangular canopies on bare poles, tiny flat
+player, sub-tile enemy blobs at dusk, empty minimap slab, and
+hotbar counts over icons all still present exactly as run 4 filed.
+
+### Top 5 pixel gaps
+
+Unchanged from run 4; all five already filed and still open, so no
+new issues (no duplicates): #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water. These remain the games-loop queue; fidelity will not
+move until at least #11/#13 land.
+
+### README assets
+
+`docs/screenshot.png` is byte-identical to the current scene 01
+render (md5 cedcd04d...); `docs/demo.gif` (560x315, 62 frames)
+matches because the renderer is pixel-unchanged since v0.5.0. No
+refresh needed. README now headlines v0.7 (run 4's stale-text note
+is resolved).
+
+### Duskswarm (secondary)
+
+HEAD is v0.4.0 (weapon evolutions); its `docs/demo.gif` was still
+the v0.2.0 render. Refreshed this run from the current build
+(150 frames, 640x360; final frame 2,379 enemies / 437 kills /
+level 11, frame inspected visually). Lib tests 21/21 pass (needs
+the stable rustc 1.100; default 1.85 cannot build fontdue 0.9.5).
+Visual score unchanged ~58/100: readable silhouettes/feedback,
+still shape-art. No legal-risk issues in either repo: all art
+original procedural, comparison by measurement/description only.
