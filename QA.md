@@ -529,3 +529,64 @@ v0.4.0 gameplay render (no meta/character-select/chain-lightning);
 refresh noted for that loop. No legal-risk issues in either repo:
 all art original procedural, comparison by measurement/description
 only.
+
+## Run 11 — 2026-12-17 (v0.11.0, d74aaa7; arrow-key crafting navigation)
+
+Method: `cargo test --release -p undermere-core` (36/36 pass, +1) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+renders. Scenes 01-06 are **pixel-identical** to committed
+`docs/qa/*.png` (0 differing pixels each) — no visual regression in
+world rendering. Scene 07 differed by 2,839px (0.308%, bbox
+x22-448 y85-156): the new gold keyboard-selection outline
+(RGB 255,214,80) on the default row 0 plus the header hint change
+to "UP/DN ENTER", so `docs/crafting.png` was stale.
+
+Perf: render 1280x720 steady 6.2ms/frame (cold scenes 8.7-22.9ms
+while caches warm), sim step 500 enemies 0.167-0.281ms/step across
+two runs. Distinct colors 3,555 (combat dusk) to 13,443
+(building); crafting scene 7,173. Water settle: 141 cells. Noon
+surface still 18.5% near-black, cave 69.3% near-black (correct).
+
+### Keyboard selection (new in v0.11.0, closes #20 — verified)
+
+Scene 07 set `craft_hover` to row 0 but never set `craft_selected`,
+so selection only ever overlapped hover. Scene now selects row 3
+(stone pickaxe) while hovering row 0, and `docs/crafting.png` is
+refreshed from that render. Inspected visually: blue-grey hover
+fill on row 1 and the gold outline on row 4 read as clearly
+different states; the gold outline stays legible over the green
+craftable tint. Residual: selection is outline-only (no fill), so
+at a glance the hovered row still looks more "active" than the
+Enter target — acceptable, no new issue.
+
+### Scores /100
+
+Overall **65/100**, unchanged from runs 9-10 (Tiles 66, Autotile 58,
+Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 71, Grading 72,
+Particles 52, UI text 62). Keyboard navigation is an interaction
+gain, not a fidelity gain; scenes 01-06 are pixel-identical.
+Bottleneck remains sprite/tree art (#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water. #20 (crafting.png refresh) is closed by this run.
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/demo.gif` (560x315, 62 frames) matches the unchanged world
+renderer; `docs/crafting.png` was stale (v0.10 render) and is
+refreshed this run. README now headlines v0.11 (run 9-10 stale
+heading resolved).
+
+### Duskswarm (secondary)
+
+HEAD v0.8.0 (d22cbd8, Esc/P pause menu and run summary).
+`docs/demo.gif` is still the v0.4.0 gameplay render (640x360, 150
+frames) — it shows none of meta (v0.5), character select (v0.6),
+chain lightning (v0.7), or pause/summary (v0.8); refresh noted for
+that loop. No legal-risk issues in either repo: all art original
+procedural, comparison by measurement/description only.

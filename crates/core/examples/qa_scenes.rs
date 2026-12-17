@@ -219,8 +219,11 @@ fn main() {
     );
     assert!(g.craft_menu_open);
     // Hover the first (craftable) row so the scene captures the
-    // click-to-craft highlight, not just the static panel.
+    // click-to-craft highlight, not just the static panel. Put the
+    // keyboard selection on a different row so the blue hover fill and
+    // the gold selection outline are both visible at once.
     g.craft_hover = Some(0);
+    g.craft_selected = 3;
     emit(&g, &outdir, "07-crafting-menu");
 
     // Perf: sim step with 500 enemies + render, release numbers.
