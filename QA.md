@@ -267,3 +267,62 @@ the stable rustc 1.100; default 1.85 cannot build fontdue 0.9.5).
 Visual score unchanged ~58/100: readable silhouettes/feedback,
 still shape-art. No legal-risk issues in either repo: all art
 original procedural, comparison by measurement/description only.
+
+## Run 6 — 2026-12-16 (v0.8.0, 886ae58; crafting menu UI)
+
+Method: `cargo test --release -p undermere-core` (33/33 pass, +2 for
+crafting) + `qa_scenes` re-rendered to /tmp and pixel-diffed against
+committed renders. Scenes 01-06 are **pixel-identical** to committed
+`docs/qa/*.png` (0 differing pixels each) — no visual regression.
+New scene 07-crafting-menu renders and is pixel-identical to the
+committed `docs/crafting.png`; inspected visually.
+
+Perf: render 1280x720 steady 7.7ms/frame (first scene 23.5ms cold,
+others 8.8-19.7ms while caches warm), sim step 500 enemies
+0.172ms/step. Distinct colors 3,555 (combat dusk) to 13,443
+(building); crafting scene 6,038. Water settle: 141 cells. Palette
+sampling of our own renders: noon surface still 18.5% near-black
+pixels, cave 69.3% near-black (correct).
+
+### Crafting panel (new in v0.8.0, scene 07)
+
+Legible 3x5 bitmap text, have/need counts green/red coded correctly
+(wood 3/1 green, leaves 0/2 red, sand 1/2 red), alternating row
+tints, number keys shown. Gaps: panel spans ~47% of frame width
+(~600/1280px) but row text fills only the left ~55% — right half of
+every row is empty; no item/ingredient icons; "BENCH" is a plain
+word with no met/unmet glyph; no selected-row highlight. Filed as
+#18 with fix spec (shrink to <=35% width or add icon/description
+column, 16x16 original icons, bench check/X).
+
+### Scores /100
+
+Overall **64/100** (+1 vs run 5): UI text 50 -> 56 and HUD 68 -> 70
+for the working crafting panel; all other categories unchanged
+(Tiles 66, Autotile 58, Sprites 55, Lighting 64, Parallax 58,
+Water 66, Grading 72, Particles 52) since scenes 01-06 are
+pixel-identical. Fidelity bottleneck remains sprite/tree art
+(#11/#13), not UI.
+
+### Top 5 pixel gaps
+
+Unchanged, all open: #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water. New lower-priority #18 crafting panel polish.
+No duplicates filed.
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/crafting.png` matches current build exactly (0 diff px);
+`docs/demo.gif` still matches the unchanged renderer. README
+headlines v0.8. No refresh needed.
+
+### Duskswarm (secondary)
+
+HEAD v0.5.0 (ember meta-progression, between-runs); `docs/demo.gif`
+is the v0.4.0 gameplay render refreshed in run 5. Gameplay render
+path unchanged by v0.5.0 (meta screen is not in the GIF), so no
+churn refresh; the GIF does not show the new meta screen — noted
+for that loop. No legal-risk issues in either repo: all art
+original procedural, comparison by measurement/description only.
