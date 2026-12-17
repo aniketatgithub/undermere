@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.0 - 2026-12-17
+- Arrow-key crafting navigation (closes #19): Up/Down move a
+  keyboard selection through the crafting menu, wrapping at both
+  ends, and Enter crafts the selected row under the same
+  craftability rules as clicks and number keys (uncraftable rows do
+  nothing). Selection state (craft_selected) lives in the core next
+  to craft_hover but is distinct from it: the mouse hover is a blue
+  fill, the keyboard selection is a gold outline with a left bar, so
+  both can be visible at once without confusion. Closing the menu
+  resets selection and hover, so reopening starts at the top row.
+  Input gains craft_move/craft_confirm; navigation and Enter are
+  ignored while the menu is closed. Header hint now reads UP/DN
+  ENTER. Number keys, hold-C and click-to-craft are unchanged.
+- 36 core tests (1 new: closed-menu no-op, wrap both ends,
+  Enter-craft respecting craftability, selection independent of
+  hover and visible in the rendered frame, reset on close).
+
 ## 0.10.0 - 2026-12-17
 - Crafting panel polish (closes #18): panel shrinks from 470 to 352
   virtual pixels, about 34% of the 1024px virtual frame width (was

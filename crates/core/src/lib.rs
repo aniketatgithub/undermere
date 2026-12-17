@@ -1190,6 +1190,12 @@ pub struct Input {
     pub craft: Option<usize>,
     /// Toggle the crafting menu overlay this tick (Tab in the client).
     pub toggle_craft_menu: bool,
+    /// Move the crafting-menu keyboard selection this tick: -1 up,
+    /// +1 down, 0 none (arrow keys in the client). Menu must be open.
+    pub craft_move: i32,
+    /// Craft the keyboard-selected recipe this tick (Enter in the
+    /// client). Same craftability rules as number keys and clicks.
+    pub craft_confirm: bool,
 }
 
 pub struct Game {
@@ -1218,6 +1224,11 @@ pub struct Game {
     /// Recipe row under the mouse while the menu is open (client-set
     /// via craft_row_at). UI state only, like craft_menu_open.
     pub craft_hover: Option<usize>,
+    /// Keyboard-selected recipe row (arrow keys). UI state only, like
+    /// craft_hover, but distinct from it: hover is the mouse row, this
+    /// is the Enter target. Resets to the first row when the menu
+    /// closes, so reopening always starts at the top.
+    pub craft_selected: usize,
     jump_buffer: f32,
     prev_jump: bool,
     jump_cut_done: bool,
@@ -1254,6 +1265,7 @@ impl Game {
             crafts_made: 0,
             craft_menu_open: false,
             craft_hover: None,
+            craft_selected: 0,
             jump_buffer: 0.0,
             prev_jump: false,
             jump_cut_done: false,
@@ -1379,6 +1391,21 @@ impl Game {
         self.tick += 1;
         if input.toggle_craft_menu {
             self.craft_menu_open = !self.craft_menu_open;
+            if !self.craft_menu_open {
+                self.craft_selected = 0;
+                self.craft_hover = None;
+            }
+        }
+        if self.craft_menu_open {
+            if input.craft_move != 0 {
+                let len = RECIPES.len() as i32;
+                self.craft_selected =
+                    (self.craft_selected as i32 + input.craft_move).rem_euclid(len) as usize;
+            }
+            if input.craft_confirm {
+                let index = self.craft_selected;
+                self.craft(index);
+            }
         }
         if let Some(index) = input.craft {
             self.craft(index);
@@ -3922,7 +3949,7 @@ pub fn render_rgb(
             &mut cv,
             px + pw - 12.0 - 11.0 * 8.0,
             py + 12.0,
-            "CLICK / 1-7",
+            "UP/DN ENTER",
             2.0,
             (160, 170, 195),
         );
@@ -3950,6 +3977,16 @@ pub fn render_rgb(
                     (34, 64, 44),
                     0.55,
                 );
+            }
+            // Keyboard selection: gold outline + left bar, drawn over
+            // hover/craftable fills so it reads as a different state
+            // from the blue mouse hover.
+            if game.craft_selected == i {
+                let gold = (255, 214, 80);
+                cv.vrect(px + 5.0, y - 6.0, pw - 10.0, 2.0, gold);
+                cv.vrect(px + 5.0, y + row_h - 11.0, pw - 10.0, 2.0, gold);
+                cv.vrect(px + 5.0, y - 6.0, 4.0, row_h - 3.0, gold);
+                cv.vrect(px + pw - 7.0, y - 6.0, 2.0, row_h - 3.0, gold);
             }
             let name_color = if status.tool_owned {
                 (120, 128, 150)
@@ -5020,6 +5057,98 @@ mod tests {
         g.craft_hover = Some(1);
         let hovered = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
         assert_ne!(plain, hovered, "hover highlight must change the frame");
+    }
+    #[test]
+    fn craft_arrow_selection_wraps_and_enter_crafts_only_when_craftable() {
+        let mut g = Game::new(7, 240, 140);
+        let dt = 1.0 / 60.0;
+        // Navigation and Enter do nothing while the menu is closed.
+        g.step(
+            Input {
+                craft_move: 1,
+                craft_confirm: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.craft_selected, 0);
+        assert_eq!(g.crafts_made, 0);
+        // Open: selection starts at the top row.
+        g.step(
+            Input {
+                toggle_craft_menu: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(g.craft_menu_open);
+        assert_eq!(g.craft_selected, 0);
+        // Up wraps to the last recipe, down wraps back to the first.
+        g.step(
+            Input {
+                craft_move: -1,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.craft_selected, RECIPES.len() - 1);
+        g.step(
+            Input {
+                craft_move: 1,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.craft_selected, 0);
+        // Enter on planks with no wood crafts nothing.
+        g.step(
+            Input {
+                craft_confirm: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.crafts_made, 0);
+        // With wood, Enter crafts the selected row (planks x4).
+        let planks_before = g.inventory.count(Tile::Planks);
+        g.inventory.add(Tile::Wood, 1);
+        g.step(
+            Input {
+                craft_confirm: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.crafts_made, 1);
+        assert_eq!(g.inventory.count(Tile::Planks), planks_before + 4);
+        // Selection is independent of mouse hover, and the gold
+        // selection outline changes the rendered frame.
+        g.tick = DAY_TICKS / 4;
+        let (pcx, pcy) = g.player.center();
+        let at_top = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        g.step(
+            Input {
+                craft_move: 2,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert_eq!(g.craft_selected, 2);
+        assert_eq!(g.craft_hover, None);
+        let moved = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        assert_ne!(at_top, moved, "selection outline must move with the row");
+        // Closing resets selection and hover; reopening starts at top.
+        g.craft_hover = Some(3);
+        g.step(
+            Input {
+                toggle_craft_menu: true,
+                ..Default::default()
+            },
+            dt,
+        );
+        assert!(!g.craft_menu_open);
+        assert_eq!(g.craft_selected, 0);
+        assert_eq!(g.craft_hover, None);
     }
     #[test]
     fn craft_panel_is_compact_with_icons_and_bench_mark() {

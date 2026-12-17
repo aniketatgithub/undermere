@@ -29,7 +29,7 @@ cargo run --release -p undermere -- 12345   # your own seed
 | Shift + right mouse | Place background wall |
 | 1-0 | Hotbar slot |
 | Tab | Crafting menu (recipes, have/need, blockers) |
-| Hold C + 1-7, or click a row / 1-7 with menu open | Craft (see below) |
+| Hold C + 1-7, or click a row / 1-7 / Up-Down + Enter with menu open | Craft (see below) |
 | F5 / F9 | Save / load world |
 
 
@@ -39,8 +39,10 @@ Press **Tab** for the crafting menu: every recipe with its result icon,
 ingredient icons with live have/need counts (green when covered, red
 when missing), a check or X for workbench proximity, and owned tool
 tiers greyed out. Click a recipe row to craft it (hover
-highlights the row; uncraftable rows do nothing), use a plain number
-key while the menu is open, or hold **C** and press a number any time. Recipes are
+highlights the row in blue; uncraftable rows do nothing), use a plain
+number key while the menu is open, move the gold-outlined selection
+with **Up/Down** (wraps at both ends) and press **Enter** to craft it,
+or hold **C** and press a number any time. Recipes are
 data in the core (`RECIPES`), crafting is all-or-nothing, and better
 pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
 
@@ -59,13 +61,17 @@ pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
-## What is in v0.9
+## What is in v0.11
 
-- Click-to-craft: the crafting menu (Tab) now takes the mouse. Hover
-  highlights a recipe row, clicking crafts it when craftable, and
-  clicks on the panel no longer dig or attack through it. Panel
-  geometry lives in core constants shared by the renderer and the
-  client hit-test, so the row you click is the row you see.
+- Arrow-key crafting: Up/Down move a gold-outlined selection in the
+  crafting menu (distinct from the blue mouse hover, wraps at both
+  ends, resets when the menu closes) and Enter crafts the selected
+  row under the same craftability rules as clicks and number keys.
+  Selection state lives in the core next to hover, so renderer,
+  client and tests agree.
+- v0.10 compacted the panel (352 virtual px, result/ingredient icons,
+  bench check/X); v0.9 added click-to-craft with hover, panel geometry
+  in core constants shared by renderer and client hit-test.
 - v0.8 added the crafting menu itself (have/need counts, blockers,
   owned tiers, number-key crafting, core-rendered 3x5 bitmap font);
   v0.7 was the benchmark harness (below); v0.6 crafting and pickaxe

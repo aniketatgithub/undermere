@@ -17,7 +17,7 @@ fn main() {
     let mut game = Game::new(seed, 2400, 600);
     game.tick = undermere_core::DAY_TICKS / 4; // mid-morning (tick 0 = dawn)
     let mut window = Window::new(
-        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, Tab crafting menu (click a row to craft), hold C + 1-7 craft, F5 save, F9 load",
+        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, Tab crafting menu (click a row, arrows + Enter, or 1-7 to craft), hold C + 1-7 craft, F5 save, F9 load",
         VIEW_W * PX,
         VIEW_H * PX,
         WindowOptions::default(),
@@ -160,6 +160,20 @@ fn main() {
             },
             craft,
             toggle_craft_menu: window.is_key_pressed(Key::Tab, minifb::KeyRepeat::No),
+            // Arrow keys move the menu selection (hold to repeat);
+            // Enter crafts it. Core ignores both while menu is closed.
+            craft_move: if game.craft_menu_open
+                && window.is_key_pressed(Key::Down, minifb::KeyRepeat::Yes)
+            {
+                1
+            } else if game.craft_menu_open && window.is_key_pressed(Key::Up, minifb::KeyRepeat::Yes)
+            {
+                -1
+            } else {
+                0
+            },
+            craft_confirm: game.craft_menu_open
+                && window.is_key_pressed(Key::Enter, minifb::KeyRepeat::No),
             attack: if left
                 && !click_on_panel
                 && !game

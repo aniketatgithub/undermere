@@ -143,3 +143,12 @@ re-rendered + eyeballed, docs/crafting.png refreshed. 35 tests.
 Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI,
 #19 arrow-key craft navigation. Next: multiplayer design (#3)
 or #19/#11.
+
+## v0.11.0 arrow-key craft navigation (2026-12-17, closes #19)
+craft_selected in core (distinct from craft_hover): Input.craft_move
+(-1/+1, wraps via rem_euclid) + craft_confirm (Enter crafts selected,
+same can_craft rules), ignored closed, reset+hover cleared on close.
+Gold outline/left bar vs blue hover fill; header UP/DN ENTER. Client
+Up/Down with key repeat, Enter no-repeat. 36 core tests.
+Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI.
+Next: multiplayer design (#3) or visual-qa #11 trees.
