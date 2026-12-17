@@ -218,6 +218,9 @@ fn main() {
         1.0 / 60.0,
     );
     assert!(g.craft_menu_open);
+    // Hover the first (craftable) row so the scene captures the
+    // click-to-craft highlight, not just the static panel.
+    g.craft_hover = Some(0);
     emit(&g, &outdir, "07-crafting-menu");
 
     // Perf: sim step with 500 enemies + render, release numbers.

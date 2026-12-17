@@ -367,3 +367,61 @@ still the v0.4.0 render, meta screen not shown — already noted for
 that loop, no churn refresh. No legal-risk issues in either repo:
 all art original procedural, comparison by measurement/description
 only.
+
+## Run 8 — 2026-12-16 night (v0.9.0, 148fc6c; click-to-craft)
+
+Method: `cargo test --release -p undermere-core` (34/34 pass, +1 for
+click-to-craft) + `qa_scenes` re-rendered to /tmp and pixel-diffed
+against committed renders. Scenes 01-06 are **pixel-identical** to
+committed `docs/qa/*.png` (0 differing pixels each) — no visual
+regression in world rendering. Scene 07 differed by 1,044px (0.113%):
+exactly the header text change ("TAB CLOSE, NUMBER CRAFTS" ->
+"CLICK OR NUMBER CRAFTS"), so `docs/crafting.png` was stale.
+
+Perf: render 1280x720 steady 6.0-6.2ms/frame (cold first scene
+17.7ms), sim step 500 enemies 0.160ms/step. Distinct colors 3,555
+(combat dusk) to 13,443 (building); water settle 141 cells; noon
+surface still 18.5% near-black, cave 72.5% near-black — all matching
+run 7.
+
+### Hover highlight (new in v0.9.0)
+
+The QA scene never set `craft_hover`, so the new highlight was
+invisible to QA. Scene 07 now hovers row 0 (craftable). Measured:
+hover changes 20,902px; row-band mean RGB (33.2,54.1,54.8) ->
+(43.2,64.1,68.1), i.e. +10/+10/+13 — the blue-grey hover blend is
+drawn under the craftable green blend, so a hovered craftable row
+reads muted teal vs the plain green of other craftable rows.
+Visible in the render, but there is no border/cursor affordance;
+spec added to #18 (2px light border on hovered row, drawn after the
+craftable tint). `docs/crafting.png` refreshed from the hover scene.
+
+### Scores /100
+
+Overall **64/100**, unchanged from runs 6-7 (Tiles 66, Autotile 58,
+Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 70, Grading 72,
+Particles 52, UI text 56). Click-to-craft is an interaction gain, not
+a fidelity gain; the bottleneck remains sprite/tree art (#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no duplicates
+filed): #11 trees, #12 subsurface void/strata, #13 sprite
+scale/combat feedback, #14 minimap/HUD, #15 parallax/water; plus
+#18 crafting panel polish (hover-border spec added this run).
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/demo.gif` matches the unchanged world renderer;
+`docs/crafting.png` was stale (pre-v0.9 header, no hover) and is
+refreshed this run. README headlines v0.9.
+
+### Duskswarm (secondary)
+
+HEAD v0.6.0 (2e0a3e7, selectable characters); lib tests 27/27 pass.
+`docs/demo.gif` is still the v0.4.0 gameplay render — it shows
+neither the v0.5.0 meta screen nor the v0.6.0 character-select
+screen. Gameplay render itself unchanged; GIF refresh noted for that
+loop. No legal-risk issues in either repo: all art original
+procedural, comparison by measurement/description only.
