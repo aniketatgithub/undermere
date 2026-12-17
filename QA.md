@@ -687,3 +687,62 @@ select (v0.6), chain lightning (v0.7), pause/summary (v0.8), or
 the balance pass (v0.9); refresh noted for that loop. No
 legal-risk issues in either repo: all art original procedural,
 comparison by measurement/description only.
+
+## Run 14 — 2026-12-17 (v0.13.0, be74146; multiplayer design/protocol core)
+
+Method: `cargo test --release -p undermere-core` (45/45 pass, +8 net
+protocol tests) + `qa_scenes` re-rendered to /tmp and pixel-diffed
+against committed renders. Scenes 01-06 are **pixel-identical** to
+committed `docs/qa/*.png` (0 differing pixels each) and scene 07 is
+pixel-identical to `docs/crafting.png` — v0.13.0 touched the net
+module, design doc, and README only, so no visual regression and no
+renderer change to re-score. Scenes 01 and 05 inspected visually:
+floating rectangular canopies on bare trunks, tiny flat player,
+sub-tile enemy blobs at dusk, empty minimap slab, and hotbar counts
+over icons all still present exactly as filed in #11/#13/#14.
+
+Perf: render 1280x720 steady 6.1ms/frame (cold scenes 8.6-17.4ms
+while caches warm), sim step 500 enemies 0.160ms/step. Distinct
+colors 3,555 (combat dusk) to 13,443 (building); crafting scene
+7,173. Water settle: 141 cells. Palette sampling of our own renders:
+noon surface 18.5% near-black pixels (lum<18), night 37.8%, cave
+72.5% (correct), water 11.5%, dusk 16.1%, building 12.0%. All
+matching prior runs.
+
+### Scores /100
+
+Overall **65/100**, unchanged from runs 9-13 (Tiles 66, Autotile
+58, Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 71, Grading
+72, Particles 52, UI text 62). Multiplayer protocol is a systems
+gain, not a fidelity gain. Bottleneck remains sprite/tree art
+(#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees (trunks end below floating rectangular
+canopies; taper + branches into canopy, ellipse-cluster silhouette,
+3-5px leaf clusters), #12 subsurface void/strata (gentler decay,
+dithered strata, grid-free walls), #13 sprite scale/combat feedback
+(2.2-tile player, silhouette-first enemies >=1.2 tiles, hit
+flash/particles/numbers), #14 minimap/HUD (<=12% width, alpha 0.55,
+counts bottom-right with shadow), #15 parallax/water (varied
+treeline, broken horizon, shore blend, animated surface).
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/crafting.png` pixel-identical to scene 07; `docs/demo.gif`
+(560x315, 62 frames) matches the unchanged world renderer. No
+refresh needed. README heading now reads "What is in v0.13" — the
+run 12-13 stale-heading note is resolved.
+
+### Duskswarm (secondary)
+
+HEAD v0.10.0 (c7f3155, attuned starting weapons — balance only).
+`docs/demo.gif` is still the v0.4.0 gameplay render (640x360, 150
+frames); it shows none of meta (v0.5), character select (v0.6),
+chain lightning (v0.7), pause/summary (v0.8), balance (v0.9), or
+attuned weapons (v0.10); refresh noted for that loop. No legal-risk
+issues in either repo: all art original procedural, comparison by
+measurement/description only.
