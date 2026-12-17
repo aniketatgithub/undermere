@@ -45,11 +45,9 @@ fn bench_ms(warmup: usize, repeats: usize, mut f: impl FnMut() -> u64) -> (f64, 
 }
 
 fn world_checksum(w: &World) -> u64 {
-    // Non-air tile count plus a light sample: cheap, and it changes if
-    // worldgen or lighting regresses.
-    let solid = w.tiles.iter().filter(|t| t.solid()).count() as u64;
-    let light: u64 = w.light.iter().step_by(997).map(|&l| l as u64).sum();
-    solid.wrapping_mul(31).wrapping_add(light)
+    // The core definition, shared with the pinned CI test, so bench
+    // output and CI can never disagree about what changed.
+    w.checksum()
 }
 
 fn worldgen(width: usize, height: usize, seeds: &[u64]) -> (f64, Vec<f64>, u64) {

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.12.0 - 2026-12-17
+- Pinned bench checksums in CI (closes #16): `World::checksum()` in
+  the core is now the single checksum definition (FNV-1a over
+  dimensions, seed, tiles, walls, water and light in cell order),
+  replacing the bench example's sampled solid-count-plus-light
+  formula, which could miss changes between sampled cells. The
+  bench prints the same value CI checks.
+- New core test pins exact checksums for the default 2400x600 world
+  on seed 7 as generated (5,971,547,061,282,866,151) and after a
+  full relight at sky 9 (937,517,181,399,992,344), plus a
+  single-cell sensitivity check. A silent worldgen or lighting
+  change now fails CI; an intentional one updates the pinned
+  numbers in the same change, which is the review signal. No
+  gameplay, worldgen or lighting behaviour changed.
+- 37 core tests (1 new).
+
 ## 0.11.0 - 2026-12-17
 - Arrow-key crafting navigation (closes #19): Up/Down move a
   keyboard selection through the crafting menu, wrapping at both

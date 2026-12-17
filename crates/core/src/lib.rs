@@ -262,6 +262,36 @@ pub struct World {
 }
 
 impl World {
+    /// Deterministic FNV-1a checksum over dimensions, seed, tiles,
+    /// walls, water and light, in cell order. This is the single
+    /// definition shared by the bench example and the pinned CI test:
+    /// any silent change to worldgen or lighting output changes this
+    /// value, and an intentional change must update the pinned
+    /// expectation in the same change (that diff is the review signal).
+    pub fn checksum(&self) -> u64 {
+        fn mix(hash: u64, byte: u8) -> u64 {
+            (hash ^ byte as u64).wrapping_mul(0x0000_0100_0000_01b3)
+        }
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for v in [self.width as u64, self.height as u64, self.seed] {
+            for byte in v.to_le_bytes() {
+                hash = mix(hash, byte);
+            }
+        }
+        for tile in &self.tiles {
+            hash = mix(hash, *tile as u8);
+        }
+        for wall in &self.walls {
+            hash = mix(hash, *wall as u8);
+        }
+        for &level in &self.water {
+            hash = mix(hash, level);
+        }
+        for &level in &self.light {
+            hash = mix(hash, level);
+        }
+        hash
+    }
     pub fn idx(&self, x: i32, y: i32) -> Option<usize> {
         if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
             None
@@ -4175,6 +4205,29 @@ mod tests {
         assert_eq!(a.tiles, b.tiles);
         let c = World::generate(43, 400, 200);
         assert_ne!(a.tiles, c.tiles);
+    }
+    #[test]
+    fn pinned_worldgen_and_lighting_checksum() {
+        // Pinned exact values (closes #16): worldgen + initial light
+        // for the default-size world on a fixed seed, plus the same
+        // world after a full relight at a different sky level, so a
+        // lighting-only change is caught too. If a change here is
+        // intentional, update these numbers in the same change and
+        // say why in the changelog; do not just make CI green.
+        let mut w = World::generate(7, 2400, 600);
+        assert_eq!(
+            w.checksum(),
+            5_971_547_061_282_866_151,
+            "generated checksum"
+        );
+        w.recompute_light(9);
+        assert_eq!(w.checksum(), 937_517_181_399_992_344, "relit checksum");
+        // A single-cell change must move the checksum (guards against
+        // a future checksum that samples instead of covering).
+        let before = w.checksum();
+        let (sx, sy) = w.spawn();
+        w.set(sx as i32, sy as i32 - 1, Tile::Torch);
+        assert_ne!(w.checksum(), before);
     }
     #[test]
     fn world_has_surface_caves_and_ores() {

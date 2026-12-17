@@ -152,3 +152,11 @@ Gold outline/left bar vs blue hover fill; header UP/DN ENTER. Client
 Up/Down with key repeat, Enter no-repeat. 36 core tests.
 Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI.
 Next: multiplayer design (#3) or visual-qa #11 trees.
+
+## v0.12.0 pinned checksums (2026-12-17, closes #16)
+World::checksum() FNV-1a over dims/seed/tiles/walls/water/light,
+shared by bench (replaces sampled formula) and CI test pinning
+seed7 2400x600 generated 5971547061282866151 + relit sky9
+937517181399992344 + single-cell sensitivity. 37 core tests.
+Open: #3 multiplayer design, #11-15 visual-qa.
+Next: multiplayer design (#3) or visual-qa #11 trees.
