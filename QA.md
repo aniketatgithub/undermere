@@ -326,3 +326,44 @@ path unchanged by v0.5.0 (meta screen is not in the GIF), so no
 churn refresh; the GIF does not show the new meta screen — noted
 for that loop. No legal-risk issues in either repo: all art
 original procedural, comparison by measurement/description only.
+
+## Run 7 — 2026-12-16 evening (v0.8.0, 25cb685; no new commits since run 6)
+
+Method: `cargo test --release -p undermere-core` (33/33 pass) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+renders. All 7 scenes (01-07) are **pixel-identical** to committed
+`docs/qa/*.png` / `docs/crafting.png` (0 differing pixels each) —
+no visual regression, no renderer change since run 6.
+
+Perf: render 1280x720 steady 7.0ms/frame (cold first scene 23.0ms),
+sim step 500 enemies 0.173ms/step. Distinct colors 3,555 (combat
+dusk) to 13,443 (building); water settle 141 cells — all matching
+run 6 exactly.
+
+### Scores /100
+
+Overall **64/100**, unchanged from run 6 (Tiles 66, Autotile 58,
+Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 70, Grading 72,
+Particles 52, UI text 56). Fidelity will not move until the open
+visual-qa issues land.
+
+### Top 5 pixel gaps
+
+Unchanged, all open and verified on GitHub this run (no duplicates
+filed): #11 trees, #12 subsurface void/strata, #13 sprite
+scale/combat feedback, #14 minimap/HUD, #15 parallax/water; plus
+#18 crafting panel polish. Fix specs live in those issues.
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/demo.gif` and `docs/crafting.png` match the unchanged
+renderer. README headlines v0.8. No refresh needed.
+
+### Duskswarm (secondary)
+
+HEAD still v0.5.0 (27a471a), unchanged since run 6; gameplay GIF
+still the v0.4.0 render, meta screen not shown — already noted for
+that loop, no churn refresh. No legal-risk issues in either repo:
+all art original procedural, comparison by measurement/description
+only.
