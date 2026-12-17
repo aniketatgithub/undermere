@@ -28,15 +28,21 @@ cargo run --release -p undermere -- 12345   # your own seed
 | Right mouse | Place selected block |
 | Shift + right mouse | Place background wall |
 | 1-0 | Hotbar slot |
-| Hold C + 1-7 | Craft (see below) |
+| Tab | Crafting menu (recipes, have/need, blockers) |
+| Hold C + 1-7, or 1-7 with menu open | Craft (see below) |
 | F5 / F9 | Save / load world |
 
 
 ## Crafting
 
-Hold **C** and press a number. Recipes are data in the core (`RECIPES`),
-crafting is all-or-nothing, and better pickaxes dig measurably faster
-(stone 1.8x, iron 2.8x the starter pick).
+Press **Tab** for the crafting menu: every recipe with live have/need
+counts (green when covered, red when missing), workbench proximity, and
+owned tool tiers greyed out. Craft with a plain number key while the
+menu is open, or hold **C** and press a number any time. Recipes are
+data in the core (`RECIPES`), crafting is all-or-nothing, and better
+pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
+
+![Crafting menu](docs/crafting.png)
 
 | Key | Recipe | Needs |
 |---|---|---|
@@ -51,14 +57,16 @@ crafting is all-or-nothing, and better pickaxes dig measurably faster
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
-## What is in v0.7
+## What is in v0.8
 
-- Benchmark harness (`crates/core/examples/bench.rs`) with published,
-  reproducible numbers: worldgen, lighting, tick cost with 500 enemies,
-  and software render time. See Benchmarks below.
-- Crafting and pickaxe tiers landed in v0.6 (see Crafting above); v0.4
-  and v0.5 were gameplay-fidelity and truthful-audit passes (measured
-  movement, reach, water, lighting; see CHANGELOG.md).
+- Crafting menu (Tab): recipes with have/need counts, missing-ingredient
+  and workbench blockers, owned tiers greyed; number keys craft while
+  it is open. Rendered by the core software renderer with a tiny
+  original 3x5 bitmap font, so the demo, tests and game draw the same
+  panel.
+- v0.7 was the benchmark harness (below); v0.6 crafting and pickaxe
+  tiers; v0.4/v0.5 gameplay-fidelity and truthful-audit passes.
+
 
 ## Benchmarks
 

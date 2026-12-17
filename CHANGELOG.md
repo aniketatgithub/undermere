@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 - 2026-12-16
+- Crafting menu UI (closes #10): Tab toggles an overlay listing every
+  recipe with live have/need ingredient counts (green covered, red
+  missing), craftable rows highlighted, workbench proximity shown as
+  BENCH in green/red, owned pickaxe tiers greyed as OWNED. Number keys
+  craft while the menu is open; hold-C + number still works any time.
+- Core support: Game::recipe_status(index) exposes ingredients,
+  missing-workbench and tool-owned state, with craftable guaranteed to
+  agree with can_craft; Input.toggle_craft_menu drives visibility;
+  menu state is UI-only and never saved.
+- Renderer gains a tiny original 3x5 bitmap font (A-Z + punctuation,
+  digits reuse the existing glyphs) so HUD panels can label things;
+  the panel draws through render_rgb, so game, demo and tests agree.
+- QA scene 07-crafting-menu added; docs/crafting.png in the README.
+- 33 core tests (2 new: recipe status have/need/blockers/owned and
+  can_craft agreement, menu toggle + panel render + glyph coverage).
+
 ## 0.7.0 - 2026-12-16
 - Benchmark harness (closes #2): `crates/core/examples/bench.rs` prints
   reproducible medians (warmup + repeats, fixed seeds, checksums so the

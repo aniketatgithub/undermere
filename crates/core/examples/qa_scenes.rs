@@ -200,6 +200,26 @@ fn main() {
     );
     emit(&g, &outdir, "06-building");
 
+    // 7. Crafting menu: panel open, mixed have/need, bench in reach.
+    let mut g = Game::new(seed, 2400, 600);
+    g.tick = DAY_TICKS / 4;
+    settle(&mut g, 30, Input::default());
+    g.inventory.add(Tile::Wood, 3);
+    g.inventory.add(Tile::Stone, 3);
+    g.inventory.add(Tile::Sand, 1);
+    let (px, py) = g.player.center();
+    g.world
+        .set(px.floor() as i32 + 2, py.floor() as i32, Tile::Workbench);
+    g.step(
+        Input {
+            toggle_craft_menu: true,
+            ..Default::default()
+        },
+        1.0 / 60.0,
+    );
+    assert!(g.craft_menu_open);
+    emit(&g, &outdir, "07-crafting-menu");
+
     // Perf: sim step with 500 enemies + render, release numbers.
     let mut g = Game::new(seed, 2400, 600);
     g.tick = DAY_TICKS / 2;

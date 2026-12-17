@@ -1054,6 +1054,19 @@ impl PickTier {
     }
 }
 
+/// Everything the crafting menu shows for one recipe: what you have,
+/// what is missing, and whether the only blocker is the workbench.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecipeStatus {
+    pub craftable: bool,
+    /// (ingredient, have, need) per input, in recipe order.
+    pub ingredients: Vec<(Tile, u32, u32)>,
+    /// Recipe needs a workbench and none is within reach.
+    pub missing_workbench: bool,
+    /// Tool recipe whose tier you already own or beat.
+    pub tool_owned: bool,
+}
+
 /// One crafting recipe as data. Exactly one of `output` / `tool` is set.
 #[derive(Clone, Copy, Debug)]
 pub struct Recipe {
@@ -1134,6 +1147,8 @@ pub struct Input {
     /// Craft RECIPES[index] this tick, if ingredients (and workbench
     /// proximity, when the recipe needs it) allow.
     pub craft: Option<usize>,
+    /// Toggle the crafting menu overlay this tick (Tab in the client).
+    pub toggle_craft_menu: bool,
 }
 
 pub struct Game {
@@ -1156,6 +1171,9 @@ pub struct Game {
     pub swing_count: u64,
     pub pick: PickTier,
     pub crafts_made: u64,
+    /// Crafting menu overlay visibility. UI state only: never saved,
+    /// never read by the sim, drawn by render_rgb.
+    pub craft_menu_open: bool,
     jump_buffer: f32,
     prev_jump: bool,
     jump_cut_done: bool,
@@ -1190,6 +1208,7 @@ impl Game {
             swing_count: 0,
             pick: PickTier::Starter,
             crafts_made: 0,
+            craft_menu_open: false,
             jump_buffer: 0.0,
             prev_jump: false,
             jump_cut_done: false,
@@ -1260,6 +1279,21 @@ impl Game {
             .iter()
             .all(|(t, c)| self.inventory.count(*t) >= *c)
     }
+    /// Menu-facing status for RECIPES[index]; None out of range.
+    /// craftable always agrees with can_craft (same rules, one place).
+    pub fn recipe_status(&self, index: usize) -> Option<RecipeStatus> {
+        let recipe = RECIPES.get(index)?;
+        Some(RecipeStatus {
+            craftable: self.can_craft(recipe),
+            ingredients: recipe
+                .inputs
+                .iter()
+                .map(|(t, need)| (*t, self.inventory.count(*t), *need))
+                .collect(),
+            missing_workbench: recipe.needs_workbench && !self.near_workbench(),
+            tool_owned: recipe.tool.is_some_and(|tier| tier <= self.pick),
+        })
+    }
     /// Craft RECIPES[index]. All-or-nothing: on failure nothing is
     /// consumed. Returns true when the craft happened.
     pub fn craft(&mut self, index: usize) -> bool {
@@ -1298,6 +1332,9 @@ impl Game {
         }
         let dt = dt.min(1.0 / 20.0); // clamp hitches; physics substeps inside
         self.tick += 1;
+        if input.toggle_craft_menu {
+            self.craft_menu_open = !self.craft_menu_open;
+        }
         if let Some(index) = input.craft {
             self.craft(index);
         }
@@ -2349,6 +2386,76 @@ fn draw_number(cv: &mut Canvas, mut x: f32, y: f32, mut value: u32, scale: f32, 
         }
         x += 4.0 * scale;
     }
+}
+
+/// Tiny original 3x5 bitmap font (A-Z, punctuation) so HUD panels can
+/// label things; digits reuse DIGITS. Uppercase only by design.
+fn glyph(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        'A' => "010101111101101",
+        'B' => "110101110101110",
+        'C' => "011100100100011",
+        'D' => "110101101101110",
+        'E' => "111100110100111",
+        'F' => "111100110100100",
+        'G' => "011100101101011",
+        'H' => "101101111101101",
+        'I' => "111010010010111",
+        'J' => "001001001101010",
+        'K' => "101101110101101",
+        'L' => "100100100100111",
+        'M' => "101111101101101",
+        'N' => "101111111101101",
+        'O' => "010101101101010",
+        'P' => "110101110100100",
+        'Q' => "010101101110011",
+        'R' => "110101110101101",
+        'S' => "011100010001110",
+        'T' => "111010010010010",
+        'U' => "101101101101111",
+        'V' => "101101101101010",
+        'W' => "101101101111101",
+        'X' => "101101010101101",
+        'Y' => "101101010010010",
+        'Z' => "111001010100111",
+        '+' => "000010111010000",
+        '/' => "001001010100100",
+        ':' => "000010000010000",
+        '-' => "000000111000000",
+        '(' => "001010010010001",
+        ')' => "100010010010100",
+        '.' => "000000000000010",
+        ' ' => "000000000000000",
+        _ => return None,
+    })
+}
+
+/// Draw uppercase text at virtual-pixel coords; returns the x just past
+/// the last glyph so callers can chain colored segments on one line.
+fn draw_text(cv: &mut Canvas, mut x: f32, y: f32, text: &str, scale: f32, c: Rgb) -> f32 {
+    for ch in text.chars() {
+        let up = ch.to_ascii_uppercase();
+        let pat = if up.is_ascii_digit() {
+            Some(DIGITS[(up as u8 - b'0') as usize])
+        } else {
+            glyph(up)
+        };
+        if let Some(pat) = pat {
+            for (i, bit) in pat.chars().enumerate() {
+                if bit == '1' {
+                    cv.vrect(
+                        x + (i % 3) as f32 * scale,
+                        y + (i / 3) as f32 * scale,
+                        scale,
+                        scale,
+                        c,
+                    );
+                }
+            }
+        }
+        x += 4.0 * scale;
+    }
+    x
 }
 
 const HEART: [&str; 6] = [
@@ -3660,6 +3767,91 @@ pub fn render_rgb(
         }
     }
 
+    // --- Crafting menu overlay (Tab): recipes, have/need, blockers ---
+    if game.craft_menu_open {
+        let px = 12.0f32;
+        let py = 56.0f32;
+        let pw = 470.0f32;
+        let row_h = 34.0f32;
+        let ph = 44.0 + RECIPES.len() as f32 * row_h + 10.0;
+        cv.vblend(px, py, pw, ph, (16, 22, 38), 0.88);
+        cv.vrect(px, py, pw, 2.4, (255, 214, 80));
+        cv.vrect(px, py + ph - 2.4, pw, 2.4, (110, 130, 165));
+        cv.vrect(px, py, 2.4, ph, (110, 130, 165));
+        cv.vrect(px + pw - 2.4, py, 2.4, ph, (110, 130, 165));
+        draw_text(
+            &mut cv,
+            px + 14.0,
+            py + 12.0,
+            "CRAFTING - TAB CLOSE, NUMBER CRAFTS",
+            2.0,
+            (255, 214, 80),
+        );
+        for (i, recipe) in RECIPES.iter().enumerate() {
+            let Some(status) = game.recipe_status(i) else {
+                continue;
+            };
+            let y = py + 44.0 + i as f32 * row_h;
+            if status.craftable {
+                cv.vblend(
+                    px + 6.0,
+                    y - 5.0,
+                    pw - 12.0,
+                    row_h - 4.0,
+                    (34, 64, 44),
+                    0.55,
+                );
+            }
+            let name_color = if status.tool_owned {
+                (120, 128, 150)
+            } else if status.craftable {
+                (255, 255, 255)
+            } else {
+                (190, 198, 214)
+            };
+            let mut x = draw_text(
+                &mut cv,
+                px + 14.0,
+                y,
+                &format!("{} ", i + 1),
+                2.0,
+                (255, 214, 80),
+            );
+            let out = match recipe.output {
+                Some((_, n)) if n > 1 => format!("{} X{}  ", recipe.name, n),
+                _ => format!("{}  ", recipe.name),
+            };
+            x = draw_text(&mut cv, x, y, &out, 2.0, name_color);
+            for (tile, have, need) in &status.ingredients {
+                let ok = have >= need;
+                x = draw_text(
+                    &mut cv,
+                    x,
+                    y,
+                    &format!("{} {}/{}  ", tile.name(), have, need),
+                    2.0,
+                    if ok { (120, 230, 150) } else { (244, 110, 110) },
+                );
+            }
+            if status.tool_owned {
+                draw_text(&mut cv, x, y, "OWNED", 2.0, (120, 128, 150));
+            } else if recipe.needs_workbench {
+                draw_text(
+                    &mut cv,
+                    x,
+                    y,
+                    "BENCH",
+                    2.0,
+                    if status.missing_workbench {
+                        (244, 110, 110)
+                    } else {
+                        (120, 230, 150)
+                    },
+                );
+            }
+        }
+    }
+
     // --- Minimap: 160x96 tiles around the player, 1px per tile ---
     {
         let (pcx, pcy) = game.player.center();
@@ -4531,5 +4723,88 @@ mod tests {
         g.pick = PickTier::Iron;
         let loaded = Game::load(&g.save()).expect("load");
         assert_eq!(loaded.pick, PickTier::Iron);
+    }
+
+    #[test]
+    fn recipe_status_reports_have_need_and_blockers() {
+        let mut g = Game::new(7, 200, 120);
+        g.inventory = Inventory {
+            slots: vec![None; 50],
+            selected: 0,
+        };
+        g.inventory.add(Tile::Wood, 1);
+        // Planks: craftable, ingredient line exact.
+        let st = g.recipe_status(0).expect("planks status");
+        assert!(st.craftable);
+        assert_eq!(st.ingredients, vec![(Tile::Wood, 1, 1)]);
+        assert!(!st.missing_workbench && !st.tool_owned);
+        // Torches: leaves missing shows have 0 / need 2.
+        let st = g.recipe_status(1).expect("torches status");
+        assert!(!st.craftable);
+        assert_eq!(
+            st.ingredients,
+            vec![(Tile::Wood, 1, 1), (Tile::Leaves, 0, 2)]
+        );
+        // Stone pickaxe with ingredients but no bench: bench is the blocker.
+        g.inventory.add(Tile::Stone, 3);
+        g.inventory.add(Tile::Planks, 2);
+        let st = g.recipe_status(3).expect("pick status");
+        assert!(!st.craftable && st.missing_workbench && !st.tool_owned);
+        let (px, py) = g.player.center();
+        g.world
+            .set(px.floor() as i32 + 1, py.floor() as i32, Tile::Workbench);
+        let st = g.recipe_status(3).expect("pick status at bench");
+        assert!(st.craftable && !st.missing_workbench);
+        // Owned tier reports tool_owned and stops being craftable.
+        g.pick = PickTier::Stone;
+        let st = g.recipe_status(3).expect("owned pick status");
+        assert!(!st.craftable && st.tool_owned);
+        assert!(g.recipe_status(999).is_none());
+        // Status never disagrees with can_craft, any recipe, any state.
+        for (i, recipe) in RECIPES.iter().enumerate() {
+            assert_eq!(g.recipe_status(i).unwrap().craftable, g.can_craft(recipe));
+        }
+    }
+    #[test]
+    fn craft_menu_toggles_and_renders_panel() {
+        let mut g = Game::new(7, 240, 140);
+        g.tick = DAY_TICKS / 4;
+        assert!(!g.craft_menu_open);
+        g.step(
+            Input {
+                toggle_craft_menu: true,
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert!(g.craft_menu_open);
+        let (pcx, pcy) = g.player.center();
+        let open = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        g.step(
+            Input {
+                toggle_craft_menu: true,
+                ..Default::default()
+            },
+            1.0 / 60.0,
+        );
+        assert!(!g.craft_menu_open);
+        let closed = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        assert_ne!(open, closed, "menu panel must change the frame");
+        // Panel header gold border at virtual (100, 56) -> output scale
+        // 20/16: x=125, y=70. Closed frame must not have it there.
+        let idx = (70 * 1280 + 125) * 3;
+        assert_eq!(&open[idx..idx + 3], &[255, 214, 80]);
+        assert_ne!(&closed[idx..idx + 3], &[255, 214, 80]);
+        // Every character the menu can print has a glyph.
+        for recipe in RECIPES {
+            for ch in recipe.name.chars() {
+                assert!(glyph(ch.to_ascii_uppercase()).is_some(), "{ch}");
+            }
+            for (tile, _) in recipe.inputs {
+                for ch in tile.name().chars() {
+                    assert!(glyph(ch.to_ascii_uppercase()).is_some(), "{ch}");
+                }
+            }
+        }
     }
 }

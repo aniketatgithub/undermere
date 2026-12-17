@@ -17,7 +17,7 @@ fn main() {
     let mut game = Game::new(seed, 2400, 600);
     game.tick = undermere_core::DAY_TICKS / 4; // mid-morning (tick 0 = dawn)
     let mut window = Window::new(
-        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, hold C + 1-7 craft, F5 save, F9 load",
+        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, Tab crafting menu, hold C + 1-7 craft, F5 save, F9 load",
         VIEW_W * PX,
         VIEW_H * PX,
         WindowOptions::default(),
@@ -48,7 +48,10 @@ fn main() {
         .iter()
         .enumerate()
         {
-            if window.is_key_pressed(*key, minifb::KeyRepeat::No) && !window.is_key_down(Key::C) {
+            if window.is_key_pressed(*key, minifb::KeyRepeat::No)
+                && !window.is_key_down(Key::C)
+                && !game.craft_menu_open
+            {
                 game.inventory.selected = i;
             }
         }
@@ -96,8 +99,9 @@ fn main() {
         let mouse_wy = cam_y + my / PX as f32;
         let left = window.get_mouse_down(MouseButton::Left);
         // Hold C and press 1-7 to craft RECIPES[0..7]: planks, torches,
-        // workbench, stone pickaxe, iron pickaxe, bricks, glass.
-        let craft = if window.is_key_down(Key::C) {
+        // workbench, stone pickaxe, iron pickaxe, bricks, glass. With
+        // the crafting menu open (Tab), plain 1-7 crafts instead.
+        let craft = if window.is_key_down(Key::C) || game.craft_menu_open {
             [
                 Key::Key1,
                 Key::Key2,
@@ -137,6 +141,7 @@ fn main() {
                 None
             },
             craft,
+            toggle_craft_menu: window.is_key_pressed(Key::Tab, minifb::KeyRepeat::No),
             attack: if left
                 && !game
                     .world
