@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0 - 2026-12-16
+- Click-to-craft (closes #17): crafting-menu rows are mouse targets.
+  Hover highlights the row under the cursor, a click crafts it only
+  when craftable (same can_craft rules as number keys), and clicks on
+  the panel no longer dig or attack through it.
+- Panel geometry (origin, width, row height, header height) moved to
+  core constants (CRAFT_PANEL_X/Y/W, CRAFT_ROW_H, CRAFT_HEADER_H) with
+  craft_row_at/craft_panel_contains hit-tests in virtual pixels; the
+  renderer and the client share them, so they cannot drift apart.
+  Hover is UI-only state, never saved.
+- 34 core tests (1 new: every row hit-maps to its recipe, header/
+  footer/outside miss, click-craft respects craftability, hover
+  changes the rendered frame).
+
 ## 0.8.0 - 2026-12-16
 - Crafting menu UI (closes #10): Tab toggles an overlay listing every
   recipe with live have/need ingredient counts (green covered, red

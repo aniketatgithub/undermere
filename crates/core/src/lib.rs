@@ -1131,6 +1131,40 @@ pub const RECIPES: &[Recipe] = &[
     },
 ];
 
+/// Crafting-menu panel geometry in virtual pixels (the renderer's
+/// 16px-per-tile space). Renderer and client hit-test share these so
+/// a clicked row is always the row drawn under the cursor.
+pub const CRAFT_PANEL_X: f32 = 12.0;
+pub const CRAFT_PANEL_Y: f32 = 56.0;
+pub const CRAFT_PANEL_W: f32 = 470.0;
+pub const CRAFT_ROW_H: f32 = 34.0;
+pub const CRAFT_HEADER_H: f32 = 44.0;
+
+/// Panel height for the current recipe count, virtual pixels.
+pub fn craft_panel_h() -> f32 {
+    CRAFT_HEADER_H + RECIPES.len() as f32 * CRAFT_ROW_H + 10.0
+}
+
+/// True when a virtual-pixel point is inside the crafting panel.
+pub fn craft_panel_contains(x: f32, y: f32) -> bool {
+    (CRAFT_PANEL_X..CRAFT_PANEL_X + CRAFT_PANEL_W).contains(&x)
+        && (CRAFT_PANEL_Y..CRAFT_PANEL_Y + craft_panel_h()).contains(&y)
+}
+
+/// Recipe index whose row contains a virtual-pixel point, if any.
+/// Header and footer clicks return None (panel, but no row).
+pub fn craft_row_at(x: f32, y: f32) -> Option<usize> {
+    if !(CRAFT_PANEL_X..CRAFT_PANEL_X + CRAFT_PANEL_W).contains(&x) {
+        return None;
+    }
+    let rel = y - (CRAFT_PANEL_Y + CRAFT_HEADER_H) + 5.0;
+    if rel < 0.0 {
+        return None;
+    }
+    let row = (rel / CRAFT_ROW_H) as usize;
+    (row < RECIPES.len()).then_some(row)
+}
+
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Input {
     pub left: bool,
@@ -1174,6 +1208,9 @@ pub struct Game {
     /// Crafting menu overlay visibility. UI state only: never saved,
     /// never read by the sim, drawn by render_rgb.
     pub craft_menu_open: bool,
+    /// Recipe row under the mouse while the menu is open (client-set
+    /// via craft_row_at). UI state only, like craft_menu_open.
+    pub craft_hover: Option<usize>,
     jump_buffer: f32,
     prev_jump: bool,
     jump_cut_done: bool,
@@ -1209,6 +1246,7 @@ impl Game {
             pick: PickTier::Starter,
             crafts_made: 0,
             craft_menu_open: false,
+            craft_hover: None,
             jump_buffer: 0.0,
             prev_jump: false,
             jump_cut_done: false,
@@ -3769,11 +3807,11 @@ pub fn render_rgb(
 
     // --- Crafting menu overlay (Tab): recipes, have/need, blockers ---
     if game.craft_menu_open {
-        let px = 12.0f32;
-        let py = 56.0f32;
-        let pw = 470.0f32;
-        let row_h = 34.0f32;
-        let ph = 44.0 + RECIPES.len() as f32 * row_h + 10.0;
+        let px = CRAFT_PANEL_X;
+        let py = CRAFT_PANEL_Y;
+        let pw = CRAFT_PANEL_W;
+        let row_h = CRAFT_ROW_H;
+        let ph = craft_panel_h();
         cv.vblend(px, py, pw, ph, (16, 22, 38), 0.88);
         cv.vrect(px, py, pw, 2.4, (255, 214, 80));
         cv.vrect(px, py + ph - 2.4, pw, 2.4, (110, 130, 165));
@@ -3783,7 +3821,7 @@ pub fn render_rgb(
             &mut cv,
             px + 14.0,
             py + 12.0,
-            "CRAFTING - TAB CLOSE, NUMBER CRAFTS",
+            "CRAFTING - CLICK OR NUMBER CRAFTS",
             2.0,
             (255, 214, 80),
         );
@@ -3791,7 +3829,17 @@ pub fn render_rgb(
             let Some(status) = game.recipe_status(i) else {
                 continue;
             };
-            let y = py + 44.0 + i as f32 * row_h;
+            let y = py + CRAFT_HEADER_H + i as f32 * row_h;
+            if game.craft_hover == Some(i) {
+                cv.vblend(
+                    px + 6.0,
+                    y - 5.0,
+                    pw - 12.0,
+                    row_h - 4.0,
+                    (70, 84, 120),
+                    0.55,
+                );
+            }
             if status.craftable {
                 cv.vblend(
                     px + 6.0,
@@ -4806,5 +4854,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn craft_row_hit_test_maps_rows_and_click_crafts_only_when_craftable() {
+        // Row centers map to their recipe; header/footer/outside miss.
+        for i in 0..RECIPES.len() {
+            let y = CRAFT_PANEL_Y + CRAFT_HEADER_H + i as f32 * CRAFT_ROW_H + 10.0;
+            assert_eq!(craft_row_at(CRAFT_PANEL_X + 40.0, y), Some(i));
+            assert!(craft_panel_contains(CRAFT_PANEL_X + 40.0, y));
+        }
+        assert_eq!(
+            craft_row_at(CRAFT_PANEL_X + 40.0, CRAFT_PANEL_Y + 10.0),
+            None
+        );
+        assert_eq!(
+            craft_row_at(CRAFT_PANEL_X + 40.0, CRAFT_PANEL_Y + craft_panel_h() - 2.0),
+            None
+        );
+        assert_eq!(
+            craft_row_at(CRAFT_PANEL_X - 1.0, CRAFT_PANEL_Y + 60.0),
+            None
+        );
+        assert!(!craft_panel_contains(
+            CRAFT_PANEL_X - 1.0,
+            CRAFT_PANEL_Y + 60.0
+        ));
+        // Clicking (craft via the hit row) respects craftability:
+        // planks need wood, so an empty inventory crafts nothing.
+        let mut g = Game::new(7, 240, 140);
+        let row =
+            craft_row_at(CRAFT_PANEL_X + 40.0, CRAFT_PANEL_Y + CRAFT_HEADER_H + 10.0).unwrap();
+        assert_eq!(row, 0);
+        assert!(!g.craft(row));
+        assert_eq!(g.crafts_made, 0);
+        let planks_before = g.inventory.count(Tile::Planks);
+        g.inventory.add(Tile::Wood, 1);
+        assert!(g.craft(row));
+        assert_eq!(g.crafts_made, 1);
+        assert_eq!(g.inventory.count(Tile::Planks), planks_before + 4);
+        // Hover state changes the rendered panel.
+        g.craft_menu_open = true;
+        g.tick = DAY_TICKS / 4;
+        let (pcx, pcy) = g.player.center();
+        let plain = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        g.craft_hover = Some(1);
+        let hovered = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        assert_ne!(plain, hovered, "hover highlight must change the frame");
     }
 }

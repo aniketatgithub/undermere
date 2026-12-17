@@ -112,3 +112,24 @@ RECIPES table in core: planks/torches/workbench anywhere; stone pick
 C+1-7. All-or-nothing, overflow drops, pick tier in save (trailing
 byte, old saves load). 31 tests, clippy/fmt clean.
 Next queue: benchmarks (#2), multiplayer design (#3), mod API, biomes.
+
+## v0.8.0 crafting menu (2026-12-16 evening, closes #10)
+Tab overlay in render_rgb: recipes with have/need (green/red),
+craftable highlight, BENCH proximity, OWNED tiers greyed; number
+keys craft while open, hold-C unchanged. Core: recipe_status()
+(craftable == can_craft by construction), Input.toggle_craft_menu,
+original 3x5 bitmap font + draw_text. QA scene 07-crafting-menu,
+docs/crafting.png. 33 core tests, clippy/fmt clean, CI green,
+release v0.8.0. New issue #17 click-to-craft. Open: #3 multiplayer
+design, #11-15 visual-qa, #16 bench CI smoke, #17.
+Next queue: multiplayer design (#3), visual-qa #11 trees, mod API.
+
+## v0.9.0 click-to-craft (2026-12-16 night, closes #17)
+Panel geometry in core constants (CRAFT_PANEL_*/CRAFT_ROW_H/
+CRAFT_HEADER_H), craft_row_at/craft_panel_contains virtual-px
+hit-tests shared by renderer + client (window coords x16/PX), hover
+highlight (craft_hover UI state), click crafts only when craftable,
+panel clicks suppress dig/attack. 34 core tests, clippy/fmt clean.
+Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI, #18
+crafting panel width/icons. Next: multiplayer design (#3) or
+visual-qa #11 trees / #18 panel polish.

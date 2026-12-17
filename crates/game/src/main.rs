@@ -3,7 +3,7 @@
 //! exactly what the headless demo and tests render.
 
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
-use undermere_core::{render_rgb, Game, Input};
+use undermere_core::{craft_panel_contains, craft_row_at, render_rgb, Game, Input};
 
 const VIEW_W: usize = 64;
 const VIEW_H: usize = 36;
@@ -17,7 +17,7 @@ fn main() {
     let mut game = Game::new(seed, 2400, 600);
     game.tick = undermere_core::DAY_TICKS / 4; // mid-morning (tick 0 = dawn)
     let mut window = Window::new(
-        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, Tab crafting menu, hold C + 1-7 craft, F5 save, F9 load",
+        "Undermere - A/D move, Space jump, LMB dig/attack, RMB place, Shift+RMB back wall, 1-0 hotbar, Tab crafting menu (click a row to craft), hold C + 1-7 craft, F5 save, F9 load",
         VIEW_W * PX,
         VIEW_H * PX,
         WindowOptions::default(),
@@ -30,6 +30,7 @@ fn main() {
         (pcx - VIEW_W as f32 / 2.0, pcy - VIEW_H as f32 / 2.0 - 2.5)
     };
     let mut prev_hp = game.hp;
+    let mut prev_left = false;
     let mut shake = 0.0f32;
     let mut last = std::time::Instant::now();
     while window.is_open() && !window.is_key_down(Key::Escape) {
@@ -101,7 +102,24 @@ fn main() {
         // Hold C and press 1-7 to craft RECIPES[0..7]: planks, torches,
         // workbench, stone pickaxe, iron pickaxe, bricks, glass. With
         // the crafting menu open (Tab), plain 1-7 crafts instead.
-        let craft = if window.is_key_down(Key::C) || game.craft_menu_open {
+        // Crafting-menu mouse: virtual pixels are 16/tile, the window
+        // is PX/tile, so window coords scale by 16/PX into panel space.
+        let (vx, vy) = (mx * 16.0 / PX as f32, my * 16.0 / PX as f32);
+        game.craft_hover = if game.craft_menu_open {
+            craft_row_at(vx, vy)
+        } else {
+            None
+        };
+        let click_craft = if game.craft_menu_open && left && !prev_left {
+            craft_row_at(vx, vy)
+        } else {
+            None
+        };
+        let click_on_panel = game.craft_menu_open && craft_panel_contains(vx, vy);
+        prev_left = left;
+        let craft = if click_craft.is_some() {
+            click_craft
+        } else if window.is_key_down(Key::C) || game.craft_menu_open {
             [
                 Key::Key1,
                 Key::Key2,
@@ -120,7 +138,7 @@ fn main() {
             left: window.is_key_down(Key::A) || window.is_key_down(Key::Left),
             right: window.is_key_down(Key::D) || window.is_key_down(Key::Right),
             jump: window.is_key_down(Key::Space) || window.is_key_down(Key::W),
-            dig: if left {
+            dig: if left && !click_on_panel {
                 Some((mouse_wx.floor() as i32, mouse_wy.floor() as i32))
             } else {
                 None
@@ -143,6 +161,7 @@ fn main() {
             craft,
             toggle_craft_menu: window.is_key_pressed(Key::Tab, minifb::KeyRepeat::No),
             attack: if left
+                && !click_on_panel
                 && !game
                     .world
                     .solid_at(mouse_wx.floor() as i32, mouse_wy.floor() as i32)
