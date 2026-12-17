@@ -425,3 +425,64 @@ neither the v0.5.0 meta screen nor the v0.6.0 character-select
 screen. Gameplay render itself unchanged; GIF refresh noted for that
 loop. No legal-risk issues in either repo: all art original
 procedural, comparison by measurement/description only.
+
+## Run 9 — 2026-12-17 (v0.10.0, f838be5; compact crafting panel)
+
+Method: `cargo test --release -p undermere-core` (35/35 pass, +1) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+renders. Scenes 01-06 are **pixel-identical** to committed
+`docs/qa/*.png` (0 differing pixels each) and scene 07 is
+pixel-identical to the refreshed `docs/crafting.png` — no visual
+regression in world rendering.
+
+Perf: render 1280x720 steady 6.1ms/frame (cold scenes 8.6-19.7ms
+while caches warm), sim step 500 enemies 0.163ms/step. Distinct
+colors 3,555 (combat dusk) to 13,443 (building); crafting scene
+7,174 (was 6,038 pre-icons). Water settle: 141 cells. Noon surface
+still 18.5% near-black, cave 69.3% near-black (correct).
+
+### Crafting panel (v0.10.0, closes #18 — verified)
+
+Inspected scene 07: panel ~440/1280px = ~34% of frame width (was
+~47%), 16x16 result icons per row (planks/torch/workbench/pickaxe/
+brick/glass, original procedural textures), ingredient icons with
+have/need counts in a fixed column (green/red correct), green
+check + BENCH glyph, drop shadow, gold hover top-edge on row 0.
+#18 acceptance met and the issue is closed on GitHub. Residual:
+right ~25% of short rows (1/3/6/7) is still empty, icons read
+small at 20px/tile, no selected-row state beyond hover.
+
+### Scores /100
+
+Overall **65/100** (+1 vs run 8): UI text 56 -> 62 and HUD 70 -> 71
+for the compact icon panel; all other categories unchanged
+(Tiles 66, Autotile 58, Sprites 55, Lighting 64, Parallax 58,
+Water 66, Grading 72, Particles 52) since scenes 01-06 are
+pixel-identical. Bottleneck remains sprite/tree art (#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water. #18 is closed.
+
+### README assets
+
+`docs/screenshot.png` pixel-identical to scene 01 (md5 cedcd04d...);
+`docs/crafting.png` pixel-identical to scene 07; `docs/demo.gif`
+(560x315, 62 frames) matches the unchanged world renderer. No
+refresh needed. README crafting text describes v0.10 icons/check,
+but the section heading still reads "What is in v0.9" — stale
+heading for the games loop to bump.
+
+### Duskswarm (secondary)
+
+HEAD v0.7.0 (1034bec, Grave Arc chain lightning / Stormreap).
+`docs/demo.gif` is still the v0.4.0 gameplay render — it shows
+neither meta (v0.5), character select (v0.6), nor chain lightning
+(v0.7); refresh noted for that loop. Lib tests could not run this
+pass: default rustc 1.85 cannot build fontdue 0.9.5 and the stable
+toolchain's cargo component is broken on this VM (known, not a
+v0.7 regression). No legal-risk issues in either repo: all art
+original procedural, comparison by measurement/description only.
