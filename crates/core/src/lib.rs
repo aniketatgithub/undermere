@@ -1136,7 +1136,14 @@ pub const RECIPES: &[Recipe] = &[
 /// a clicked row is always the row drawn under the cursor.
 pub const CRAFT_PANEL_X: f32 = 12.0;
 pub const CRAFT_PANEL_Y: f32 = 56.0;
-pub const CRAFT_PANEL_W: f32 = 470.0;
+/// Panel width in virtual pixels: 352 of the 1024-wide virtual frame
+/// (64 tiles x 16px), so the menu covers ~34% of the frame width
+/// instead of the old 46% (visual QA issue #18). Rows fit because
+/// ingredient icons replace ingredient names.
+pub const CRAFT_PANEL_W: f32 = 352.0;
+// Issue #18 acceptance, checked at compile time: panel <= 35% of the
+// 1024px virtual frame width.
+const _: () = assert!(CRAFT_PANEL_W <= 0.35 * 64.0 * 16.0);
 pub const CRAFT_ROW_H: f32 = 34.0;
 pub const CRAFT_HEADER_H: f32 = 44.0;
 
@@ -2545,6 +2552,87 @@ fn wall_pixel(wall: Wall, u: i32, v: i32, variant_x: i32, variant_y: i32, seed: 
 
 type AtlasTile = [(Rgb, f32); 256];
 
+/// 16x16 crafting-menu icon for a tile, drawn with the same procedural
+/// tile_pixel texture the world uses, on a dark slot backdrop with a
+/// 1px border. Original art, like every other texture here.
+fn draw_tile_icon(cv: &mut Canvas, x: f32, y: f32, tile: Tile, seed: u64, tick: u64) {
+    cv.vrect(x - 1.0, y - 1.0, 18.0, 18.0, (110, 130, 165));
+    cv.vrect(x, y, 16.0, 16.0, (24, 30, 48));
+    for v in 0..16 {
+        for u in 0..16 {
+            let (c, alpha) = tile_pixel(tile, u, v, 7, 7, seed, tick, [true; 4]);
+            if alpha > 0.05 {
+                cv.vrect(x + u as f32, y + v as f32, 1.0, 1.0, c);
+            }
+        }
+    }
+}
+
+/// Pickaxe icon for tool recipes (they have no output tile): diagonal
+/// handle, head in the tier metal color. Original pixel layout.
+fn draw_pick_icon(cv: &mut Canvas, x: f32, y: f32, tier: PickTier) {
+    cv.vrect(x - 1.0, y - 1.0, 18.0, 18.0, (110, 130, 165));
+    cv.vrect(x, y, 16.0, 16.0, (24, 30, 48));
+    let head = match tier {
+        PickTier::Iron => (205, 200, 195),
+        _ => (150, 150, 160),
+    };
+    let handle = (140, 100, 60);
+    // Head: arc across the top.
+    for (u, v) in [
+        (2, 4),
+        (3, 3),
+        (5, 2),
+        (7, 2),
+        (9, 2),
+        (11, 3),
+        (13, 4),
+        (3, 5),
+        (12, 5),
+        (7, 3),
+        (8, 3),
+    ] {
+        cv.vrect(x + u as f32, y + v as f32, 2.0, 2.0, head);
+    }
+    // Handle: diagonal from head center to bottom-left.
+    for i in 0..9 {
+        cv.vrect(
+            x + 8.0 - i as f32 * 0.75,
+            y + 4.0 + i as f32 * 1.25,
+            2.0,
+            2.0,
+            handle,
+        );
+    }
+}
+
+/// Bench state symbol: green check when a workbench is in reach, red
+/// X when it is missing, so the state reads at a glance (issue #18).
+fn draw_bench_mark(cv: &mut Canvas, x: f32, y: f32, ok: bool) {
+    if ok {
+        for (u, v) in [(0, 5), (2, 7), (4, 9), (6, 6), (8, 3), (10, 0)] {
+            cv.vrect(x + u as f32, y + v as f32, 2.4, 2.4, (120, 230, 150));
+        }
+    } else {
+        for i in 0..5 {
+            cv.vrect(
+                x + i as f32 * 2.4,
+                y + i as f32 * 2.4,
+                2.4,
+                2.4,
+                (244, 110, 110),
+            );
+            cv.vrect(
+                x + 9.6 - i as f32 * 2.4,
+                y + i as f32 * 2.4,
+                2.4,
+                2.4,
+                (244, 110, 110),
+            );
+        }
+    }
+}
+
 /// Software renderer used for the game client, headless demo frames and tests.
 ///
 /// Perf design (visual QA issue #4): renders at virtual resolution
@@ -3806,24 +3894,37 @@ pub fn render_rgb(
     }
 
     // --- Crafting menu overlay (Tab): recipes, have/need, blockers ---
+    // Compact layout (issue #18): result icon + name, ingredient icons
+    // with have/need counts, bench check/X. Panel is ~34% of frame
+    // width; columns are fixed so rows line up.
     if game.craft_menu_open {
         let px = CRAFT_PANEL_X;
         let py = CRAFT_PANEL_Y;
         let pw = CRAFT_PANEL_W;
         let row_h = CRAFT_ROW_H;
         let ph = craft_panel_h();
-        cv.vblend(px, py, pw, ph, (16, 22, 38), 0.88);
+        // Drop shadow, then panel, then border (gold top edge).
+        cv.vblend(px + 6.0, py + 6.0, pw, ph, (0, 0, 0), 0.45);
+        cv.vblend(px, py, pw, ph, (16, 22, 38), 0.92);
         cv.vrect(px, py, pw, 2.4, (255, 214, 80));
-        cv.vrect(px, py + ph - 2.4, pw, 2.4, (110, 130, 165));
-        cv.vrect(px, py, 2.4, ph, (110, 130, 165));
-        cv.vrect(px + pw - 2.4, py, 2.4, ph, (110, 130, 165));
+        cv.vrect(px, py + ph - 2.4, pw, 2.4, (140, 160, 195));
+        cv.vrect(px, py, 2.4, ph, (140, 160, 195));
+        cv.vrect(px + pw - 2.4, py, 2.4, ph, (140, 160, 195));
         draw_text(
             &mut cv,
-            px + 14.0,
+            px + 12.0,
             py + 12.0,
-            "CRAFTING - CLICK OR NUMBER CRAFTS",
+            "CRAFTING",
             2.0,
             (255, 214, 80),
+        );
+        draw_text(
+            &mut cv,
+            px + pw - 12.0 - 11.0 * 8.0,
+            py + 12.0,
+            "CLICK / 1-7",
+            2.0,
+            (160, 170, 195),
         );
         for (i, recipe) in RECIPES.iter().enumerate() {
             let Some(status) = game.recipe_status(i) else {
@@ -3832,20 +3933,20 @@ pub fn render_rgb(
             let y = py + CRAFT_HEADER_H + i as f32 * row_h;
             if game.craft_hover == Some(i) {
                 cv.vblend(
-                    px + 6.0,
-                    y - 5.0,
-                    pw - 12.0,
-                    row_h - 4.0,
-                    (70, 84, 120),
-                    0.55,
+                    px + 5.0,
+                    y - 6.0,
+                    pw - 10.0,
+                    row_h - 3.0,
+                    (84, 100, 140),
+                    0.65,
                 );
-            }
-            if status.craftable {
+                cv.vrect(px + 5.0, y - 6.0, pw - 10.0, 1.6, (200, 214, 240));
+            } else if status.craftable {
                 cv.vblend(
-                    px + 6.0,
-                    y - 5.0,
-                    pw - 12.0,
-                    row_h - 4.0,
+                    px + 5.0,
+                    y - 6.0,
+                    pw - 10.0,
+                    row_h - 3.0,
                     (34, 64, 44),
                     0.55,
                 );
@@ -3857,36 +3958,54 @@ pub fn render_rgb(
             } else {
                 (190, 198, 214)
             };
-            let mut x = draw_text(
+            draw_text(
                 &mut cv,
-                px + 14.0,
+                px + 12.0,
                 y,
-                &format!("{} ", i + 1),
+                &format!("{}", i + 1),
                 2.0,
                 (255, 214, 80),
             );
-            let out = match recipe.output {
-                Some((_, n)) if n > 1 => format!("{} X{}  ", recipe.name, n),
-                _ => format!("{}  ", recipe.name),
-            };
-            x = draw_text(&mut cv, x, y, &out, 2.0, name_color);
-            for (tile, have, need) in &status.ingredients {
-                let ok = have >= need;
-                x = draw_text(
+            // Result icon: output tile texture, or pickaxe for tools.
+            match (recipe.output, recipe.tool) {
+                (Some((tile, _)), _) => draw_tile_icon(
                     &mut cv,
-                    x,
+                    px + 28.0,
+                    y - 4.0,
+                    tile,
+                    game.world.seed,
+                    game.tick,
+                ),
+                (None, Some(tier)) => draw_pick_icon(&mut cv, px + 28.0, y - 4.0, tier),
+                (None, None) => {}
+            }
+            let out = match recipe.output {
+                Some((_, n)) if n > 1 => format!("{} X{}", recipe.name, n),
+                _ => recipe.name.to_string(),
+            };
+            draw_text(&mut cv, px + 52.0, y, &out, 2.0, name_color);
+            // Ingredient icons + have/need, fixed column.
+            let mut x = px + 168.0;
+            for (tile, have, need) in &status.ingredients {
+                draw_tile_icon(&mut cv, x, y - 4.0, *tile, game.world.seed, game.tick);
+                let ok = have >= need;
+                draw_text(
+                    &mut cv,
+                    x + 20.0,
                     y,
-                    &format!("{} {}/{}  ", tile.name(), have, need),
+                    &format!("{have}/{need}"),
                     2.0,
                     if ok { (120, 230, 150) } else { (244, 110, 110) },
                 );
+                x += 50.0;
             }
             if status.tool_owned {
-                draw_text(&mut cv, x, y, "OWNED", 2.0, (120, 128, 150));
+                draw_text(&mut cv, px + 282.0, y, "OWNED", 2.0, (120, 128, 150));
             } else if recipe.needs_workbench {
+                draw_bench_mark(&mut cv, px + 282.0, y - 1.0, !status.missing_workbench);
                 draw_text(
                     &mut cv,
-                    x,
+                    px + 298.0,
                     y,
                     "BENCH",
                     2.0,
@@ -4901,5 +5020,62 @@ mod tests {
         g.craft_hover = Some(1);
         let hovered = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
         assert_ne!(plain, hovered, "hover highlight must change the frame");
+    }
+    #[test]
+    fn craft_panel_is_compact_with_icons_and_bench_mark() {
+        // Issue #18 acceptance: panel <= 35% of the 1024px virtual
+        // frame width (64 tiles x 16px), every row has an icon, bench
+        // state is a check or an X, not just a colored word.
+        let mut g = Game::new(7, 240, 140);
+        g.tick = DAY_TICKS / 4;
+        g.craft_menu_open = true;
+        let (pcx, pcy) = g.player.center();
+        let frame = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        // Output scale 20/16 = 1.25 virtual px. Result-icon column for
+        // row 0 sits at virtual x 40..56, y header+row-4..+12; it must
+        // contain several distinct colors (planks texture), not flat
+        // panel fill.
+        let mut colors = std::collections::HashSet::new();
+        for vy in 96..112 {
+            for vx in 42..54 {
+                let ox = (vx as f32 * 1.25) as usize;
+                let oy = (vy as f32 * 1.25) as usize;
+                let idx = (oy * 1280 + ox) * 3;
+                colors.insert((frame[idx], frame[idx + 1], frame[idx + 2]));
+            }
+        }
+        assert!(colors.len() >= 4, "result icon looks flat: {colors:?}");
+        // Bench mark: no workbench nearby, so a bench recipe row (row
+        // 3, stone pickaxe) shows red X pixels at virtual x ~294..306.
+        let row3_y = CRAFT_PANEL_Y + CRAFT_HEADER_H + 3.0 * CRAFT_ROW_H;
+        let mut red = 0;
+        for vy in (row3_y as i32 - 2)..(row3_y as i32 + 12) {
+            for vx in 292..308 {
+                let ox = (vx as f32 * 1.25) as usize;
+                let oy = (vy as f32 * 1.25) as usize;
+                let idx = (oy * 1280 + ox) * 3;
+                if frame[idx] > 200 && frame[idx + 1] < 140 {
+                    red += 1;
+                }
+            }
+        }
+        assert!(red > 0, "missing-workbench X not drawn");
+        // Place a workbench next to the player: the mark turns green.
+        let (px, py) = g.player.center();
+        g.world
+            .set(px.floor() as i32 + 1, py.floor() as i32, Tile::Workbench);
+        let frame = render_rgb(&g, pcx - 32.0, pcy - 20.0, 64, 36, 20);
+        let mut green = 0;
+        for vy in (row3_y as i32 - 2)..(row3_y as i32 + 12) {
+            for vx in 292..308 {
+                let ox = (vx as f32 * 1.25) as usize;
+                let oy = (vy as f32 * 1.25) as usize;
+                let idx = (oy * 1280 + ox) * 3;
+                if frame[idx + 1] > 200 && frame[idx] < 170 {
+                    green += 1;
+                }
+            }
+        }
+        assert!(green > 0, "workbench-in-reach check not drawn");
     }
 }

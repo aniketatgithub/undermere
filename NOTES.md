@@ -133,3 +133,13 @@ panel clicks suppress dig/attack. 34 core tests, clippy/fmt clean.
 Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI, #18
 crafting panel width/icons. Next: multiplayer design (#3) or
 visual-qa #11 trees / #18 panel polish.
+
+## v0.10.0 crafting panel polish (2026-12-17, closes #18)
+Panel 470->352 virtual px (~34% of 1024 frame, compile-time assert
+<=35%). Result icons from tile_pixel textures (pick icon for tools),
+ingredient icons + have/need fixed column, bench green check / red
+X, drop shadow, lighter border, hover top edge. QA scene 07
+re-rendered + eyeballed, docs/crafting.png refreshed. 35 tests.
+Open: #3 multiplayer design, #11-15 visual-qa, #16 bench CI,
+#19 arrow-key craft navigation. Next: multiplayer design (#3)
+or #19/#11.

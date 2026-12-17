@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.10.0 - 2026-12-17
+- Crafting panel polish (closes #18): panel shrinks from 470 to 352
+  virtual pixels, about 34% of the 1024px virtual frame width (was
+  46%), enforced by a compile-time assertion. Rows now lead with a
+  16x16 result icon drawn from the same procedural tile texture the
+  world uses (pickaxe icon for tool recipes), ingredients are icons
+  with have/need counts in a fixed column instead of tile names, and
+  workbench state is a green check or red X next to BENCH so it reads
+  at a glance. Drop shadow, lighter border, hover row gets a top
+  edge highlight. Hit-tests share the same geometry constants, so
+  click-to-craft is unchanged.
+- QA scene 07-crafting-menu re-rendered and inspected; docs/crafting.png
+  refreshed. 35 core tests (1 new: icon texture variety in the result
+  column, red X without a workbench, green check with one).
+
 ## 0.9.0 - 2026-12-16
 - Click-to-craft (closes #17): crafting-menu rows are mouse targets.
   Hover highlights the row under the cursor, a click crafts it only

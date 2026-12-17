@@ -35,9 +35,10 @@ cargo run --release -p undermere -- 12345   # your own seed
 
 ## Crafting
 
-Press **Tab** for the crafting menu: every recipe with live have/need
-counts (green when covered, red when missing), workbench proximity, and
-owned tool tiers greyed out. Click a recipe row to craft it (hover
+Press **Tab** for the crafting menu: every recipe with its result icon,
+ingredient icons with live have/need counts (green when covered, red
+when missing), a check or X for workbench proximity, and owned tool
+tiers greyed out. Click a recipe row to craft it (hover
 highlights the row; uncraftable rows do nothing), use a plain number
 key while the menu is open, or hold **C** and press a number any time. Recipes are
 data in the core (`RECIPES`), crafting is all-or-nothing, and better
