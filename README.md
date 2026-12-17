@@ -51,7 +51,41 @@ crafting is all-or-nothing, and better pickaxes dig measurably faster
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
-## What is in v0.3
+## What is in v0.7
+
+- Benchmark harness (`crates/core/examples/bench.rs`) with published,
+  reproducible numbers: worldgen, lighting, tick cost with 500 enemies,
+  and software render time. See Benchmarks below.
+- Crafting and pickaxe tiers landed in v0.6 (see Crafting above); v0.4
+  and v0.5 were gameplay-fidelity and truthful-audit passes (measured
+  movement, reach, water, lighting; see CHANGELOG.md).
+
+## Benchmarks
+
+Measured 2026-12-16 on a 2-CPU Linux VM, release build, single thread.
+Medians after warmup, fixed seeds, deterministic setup (checksums match
+across runs). A normal desktop should be faster.
+
+| Benchmark | Median |
+|---|---|
+| Worldgen 2400x600 (1.44M tiles, 5 seeds) | ~130 ms |
+| Worldgen 4800x1200 (5.76M tiles, 3 seeds) | ~526 ms |
+| World state 2400x600 (tiles+walls+water+light) | 5.76 MB |
+| Full-world `recompute_light` 2400x600 | 11.0 ms |
+| Regional relight 220x150 (what the game runs) | 2.47 ms |
+| Game tick, no enemies | 0.10 ms |
+| Game tick, 500 enemies alive | 0.16 ms |
+| `render_rgb` 1280x720, surface, moving camera | 9.0 ms |
+| `render_rgb` 1280x720, underground, moving camera | 6.6 ms |
+
+Reproduce: `cargo run --release -p undermere-core --example bench`
+
+Two honest notes: the full-world light recompute (11.0 ms) is why the
+game relights only a region around the player, and the moving-camera
+render number is higher than a frozen frame because it defeats sky and
+atlas caching, like real play does.
+
+## What was in v0.3
 
 - Visual QA pass: software render at 1280x720 went from ~273ms to ~6ms
   per frame (virtual-resolution rendering, tile atlas cache, cached
@@ -102,6 +136,7 @@ can verify every system headlessly. Run the tests:
 
 ```sh
 cargo test -p undermere-core
+cargo run --release -p undermere-core --example bench
 cargo run -p undermere-core --example demo_frames -- frames
 ```
 
@@ -110,7 +145,7 @@ cargo run -p undermere-core --example demo_frames -- frames
 - Multiplayer: authoritative server, chunk streaming, 100-player worlds
 - Mod API: data-driven tiles/items/enemies plus scripting
 - Crafting tiers, tools and armor, bosses, biomes, weather
-- 10x world sizes with published benchmarks
+- Larger world sizes (4800x1200 already generates in ~0.53s; see Benchmarks)
 - GPU renderer with dynamic lighting
 
 ## Contributing

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.7.0 - 2026-12-16
+- Benchmark harness (closes #2): `crates/core/examples/bench.rs` prints
+  reproducible medians (warmup + repeats, fixed seeds, checksums so the
+  work cannot be optimized away and setup regressions show up).
+  Measured on a 2-CPU Linux VM, release, single thread: worldgen
+  2400x600 ~130ms (5 seeds), worldgen 4800x1200 ~526ms (3 seeds, 4x the
+  tiles), world state 5.76MB, full recompute_light 11.0ms, regional
+  relight 2.47ms, game tick 0.10ms idle and 0.16ms with 500 enemies
+  alive, render_rgb 1280x720 with a moving camera 9.0ms surface /
+  6.6ms underground. Numbers published in the README.
+- README refreshed: stale v0.3 headline replaced with v0.7 contents and
+  the benchmark table.
+
 ## 0.6.0 - 2026-12-16
 - Crafting v1 (closes #1): recipes as data in the core (RECIPES table),
   Input.craft action, all-or-nothing ingredient consumption, overflow

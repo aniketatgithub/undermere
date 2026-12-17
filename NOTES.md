@@ -37,8 +37,6 @@ core tests, client check). Starter issues #1 crafting, #2 benchmarks,
 
 ## Next queue
 1. Crafting + tool tiers (issue #1), workbench, pickaxe power in dig.
-2. Benchmark harness + published numbers (issue #2): worldgen, lighting,
-   tick with 500 enemies, 10x world headline.
 3. Multiplayer v1: authoritative server crate, chunk streaming, delta sync,
    50-bot dig GIF. Design first (issue #3).
 4. Mod API: TOML data-driven tiles/items/enemies + Rhai behaviors, example mod.
@@ -97,6 +95,15 @@ feet blocked, far-aim whiff, sand deleted torches, 11ms light hitch).
 All fixed; regional light/water/sand; minimap; 27 tests. Visual overall
 honest 63/100 (run1 55). Gaps: crafting, mana, NPCs, biomes, boss,
 multiplayer, mod API, minimap explored persistence.
+
+## v0.7.0 benchmarks (2026-12-16, closes #2)
+crates/core/examples/bench.rs: warmup+median+checksums, fixed seeds.
+2-CPU VM release: worldgen 2400x600 ~130ms (5 seeds), 4800x1200 ~526ms
+(3 seeds), state 5.76MB, full light 11.0ms, regional 2.47ms, tick
+0.10ms idle / 0.16ms 500 enemies, render 1280x720 moving cam 9.0ms
+surface / 6.6ms underground. README table + v0.7 headline (was stale
+v0.3). Checksums identical across 3 runs.
+Next queue: multiplayer design (#3), mod API, biomes, crafting UI (#10).
 
 ## v0.6.0 crafting (2026-12-16, closes #1)
 RECIPES table in core: planks/torches/workbench anywhere; stone pick
