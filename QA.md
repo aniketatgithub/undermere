@@ -486,3 +486,46 @@ pass: default rustc 1.85 cannot build fontdue 0.9.5 and the stable
 toolchain's cargo component is broken on this VM (known, not a
 v0.7 regression). No legal-risk issues in either repo: all art
 original procedural, comparison by measurement/description only.
+
+## Run 10 — 2026-12-17 (v0.10.0, f838be5; no new game commits since run 9)
+
+Method: `cargo test --release -p undermere-core` (35/35 pass) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+renders. Scenes 01-06 are **pixel-identical** to committed
+`docs/qa/*.png` (0 differing pixels each) and scene 07 is
+pixel-identical to `docs/crafting.png` — no visual regression, and
+no renderer change to re-score.
+
+Perf: render 1280x720 steady 6.6ms/frame (cold scenes 10.5-20.3ms
+while caches warm), sim step 500 enemies 0.164ms/step. Distinct
+colors 3,555 (combat dusk) to 13,443 (building); crafting scene
+7,174. Water settle: 141 cells. All matching run 9.
+
+### Scores /100
+
+Overall **65/100**, unchanged from run 9 (Tiles 66, Autotile 58,
+Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 71, Grading 72,
+Particles 52, UI text 62). Bottleneck remains sprite/tree art
+(#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water.
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/crafting.png` pixel-identical to scene 07; `docs/demo.gif`
+matches the unchanged world renderer. No refresh needed. README
+heading still reads "What is in v0.9" — stale, for the games loop.
+
+### Duskswarm (secondary)
+
+HEAD unchanged at v0.7.0 (1034bec). `docs/demo.gif` is still the
+v0.4.0 gameplay render (no meta/character-select/chain-lightning);
+refresh noted for that loop. No legal-risk issues in either repo:
+all art original procedural, comparison by measurement/description
+only.
