@@ -746,3 +746,65 @@ chain lightning (v0.7), pause/summary (v0.8), balance (v0.9), or
 attuned weapons (v0.10); refresh noted for that loop. No legal-risk
 issues in either repo: all art original procedural, comparison by
 measurement/description only.
+
+## Run 15 — 2026-12-17 (HEAD v0.13.0 be74146; v0.14.0 server crate in working tree, uncommitted)
+
+Method: `cargo test --release -p undermere-core` (45/45 pass) +
+`qa_scenes` re-rendered to /tmp and pixel-diffed against committed
+renders. Scenes 01-06 are **pixel-identical** to committed
+`docs/qa/*.png` (0 differing pixels each, mean abs diff 0.0) and
+scene 07 is pixel-identical to `docs/crafting.png` — no visual
+regression. The uncommitted v0.14.0 work (workspace member
+`crates/server/`, version bumps) was left untouched; it does not
+touch the core renderer. Scenes 01 and 05 inspected visually:
+floating rectangular canopies on bare trunks, tiny flat player
+(~1.5 tiles), sub-tile enemy blobs at dusk, empty minimap slab,
+and hotbar counts over icons all still present exactly as filed
+in #11/#13/#14.
+
+Perf: render 1280x720 steady 9.1ms/frame in the qa_scenes loop
+(cold scenes 8.7-48.5ms while caches warm; run 14 measured
+6.1ms — same code, shared-box variance, still inside the 16.7ms
+frame budget), sim step 500 enemies 0.215ms/step. Distinct colors
+3,555 (combat dusk) to 13,443 (building); crafting scene 7,173.
+Water settle: 141 cells. Palette sampling of our own renders
+(mean-RGB luminance <18): noon surface 18.5% near-black, night
+23.3%, cave 69.3% (correct), water 11.5%, dusk 18.6%, building
+12.0%.
+
+### Scores /100
+
+Overall **65/100**, unchanged from runs 9-14 (Tiles 66, Autotile
+58, Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 71,
+Grading 72, Particles 52, UI text 62). No renderer change since
+v0.11, so no fidelity movement; bottleneck remains sprite/tree
+art (#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees (trunks end below floating
+rectangular canopies; taper + branches into canopy, ellipse-
+cluster silhouette, 3-5px leaf clusters), #12 subsurface
+void/strata (gentler decay, dithered strata, grid-free walls),
+#13 sprite scale/combat feedback (2.2-tile player, silhouette-
+first enemies >=1.2 tiles, hit flash/particles/numbers), #14
+minimap/HUD (<=12% width, alpha 0.55, counts bottom-right with
+shadow), #15 parallax/water (varied treeline, broken horizon,
+shore blend, animated surface).
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5
+cedcd04d...); `docs/crafting.png` pixel-identical to scene 07;
+`docs/demo.gif` (560x315, 62 frames) matches the unchanged world
+renderer. No refresh needed. README heading reads "What is in
+v0.13", matching HEAD; bump when v0.14.0 lands.
+
+### Duskswarm (secondary)
+
+HEAD v0.11.0 (5a78568, truthful nova ring and Grave Arc in demo
+GIF). `docs/demo.gif` (640x360, 150 frames) was refreshed in that
+commit, so the long-standing stale-GIF note (v0.4.0 render) is
+resolved. No legal-risk issues in either repo: all art original
+procedural, comparison by measurement/description only.
