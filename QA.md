@@ -590,3 +590,51 @@ frames) — it shows none of meta (v0.5), character select (v0.6),
 chain lightning (v0.7), or pause/summary (v0.8); refresh noted for
 that loop. No legal-risk issues in either repo: all art original
 procedural, comparison by measurement/description only.
+
+## Run 12 — 2026-12-17 (v0.12.0, 751eefd; pinned checksums in CI)
+
+Method: `cargo test --release -p undermere-core` (37/37 pass, +1
+pinned worldgen/lighting checksum test) + `qa_scenes` re-rendered
+to /tmp and pixel-diffed against committed renders. Scenes 01-06
+are **pixel-identical** to committed `docs/qa/*.png` (0 differing
+pixels each) and scene 07 is pixel-identical to
+`docs/crafting.png` — v0.12.0 touched tests/CI only, no visual
+regression and no renderer change to re-score.
+
+Perf: render 1280x720 steady 6.9ms/frame (cold scenes 9.6-23.8ms
+while caches warm), sim step 500 enemies 0.171ms/step. Distinct
+colors 3,555 (combat dusk) to 13,443 (building); crafting scene
+7,173. Water settle: 141 cells. Noon surface still 18.5%
+near-black, cave 69.3% near-black (correct). All matching run 11.
+
+### Scores /100
+
+Overall **65/100**, unchanged from runs 9-11 (Tiles 66, Autotile
+58, Sprites 55, Lighting 64, Parallax 58, Water 66, HUD 71,
+Grading 72, Particles 52, UI text 62). Bottleneck remains
+sprite/tree art (#11/#13).
+
+### Top 5 pixel gaps
+
+Unchanged, all open and re-verified on GitHub this run (no
+duplicates filed): #11 trees, #12 subsurface void/strata,
+#13 sprite scale/combat feedback, #14 minimap/HUD, #15
+parallax/water.
+
+### README assets
+
+`docs/screenshot.png` byte-identical to scene 01 (md5 cedcd04d...);
+`docs/crafting.png` pixel-identical to scene 07; `docs/demo.gif`
+(560x315, 62 frames) matches the unchanged world renderer. No
+refresh needed. README heading still reads "What is in v0.11"
+while HEAD is v0.12.0 — stale heading for the games loop to bump.
+
+### Duskswarm (secondary)
+
+HEAD v0.9.0 (3488d34, per-character balance audit — no visual
+change). `docs/demo.gif` is still the v0.4.0 gameplay render; it
+shows none of meta (v0.5), character select (v0.6), chain
+lightning (v0.7), pause/summary (v0.8), or the balance pass
+(v0.9); refresh noted for that loop. No legal-risk issues in
+either repo: all art original procedural, comparison by
+measurement/description only.
