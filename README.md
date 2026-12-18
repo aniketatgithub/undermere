@@ -20,6 +20,32 @@ cargo run --release -p undermere            # default world
 cargo run --release -p undermere -- 12345   # your own seed
 ```
 
+### Multiplayer
+
+Host a world, then join it from one or more clients:
+
+```sh
+cargo run --release -p undermere-server -- --port 7777 --seed 7
+cargo run --release -p undermere -- --connect 127.0.0.1:7777 --name ada
+cargo run --release -p undermere -- --connect 127.0.0.1:7777 --name bea
+# or: UNDERMERE_CONNECT=127.0.0.1:7777 UNDERMERE_NAME=ada cargo run --release -p undermere
+```
+
+The server is authoritative: clients generate the baseline world
+locally from the seed it announces, apply its chunk deltas, send
+held input intent (move/dig/place) each frame, and render the
+server's world and their authoritative position. A dig by one
+client appears in the others within a tick or two. Refused
+intents (out of reach, nothing to place) flash in the window
+title; a refused join (wrong protocol version, full server)
+prints the server's message and exits. Not synced yet: other
+players' sprites, enemies/drops, and inventory counts (the
+hotbar shows your starting mirror); movement prediction is a
+later slice, so your own movement is exactly as the server
+reports it. Design and roadmap: `docs/MULTIPLAYER.md`.
+
+![Two clients on one server](docs/multiplayer-two-clients.png)
+
 | Input | Action |
 |---|---|
 | A / D or arrows | Move |
@@ -61,6 +87,29 @@ pickaxes dig measurably faster (stone 1.8x, iron 2.8x the starter pick).
 Place the workbench from your hotbar like any block; it is furniture you
 can walk past. Your pickaxe tier is saved with the game.
 
+## What is in v0.15
+
+- Multiplayer phase 2 (closes #22): client net mode. New
+  `crates/client` (`undermere-client`) holds everything testable
+  without a display: `--connect host:port [--name NAME]` flag/env
+  parsing, the TCP join handshake, baseline world generation from
+  the welcome seed/dimensions, baseline + per-tick `ChunkDelta`
+  application with stale-tick dropping per chunk, authoritative
+  own-position tracking, and clean reject/error handling. The
+  graphical client is a thin shell over it (poll, send held
+  intent, render the authoritative world); single-player is
+  unchanged and the core stays deterministic and dependency-free.
+  Proven three ways: 6 unit tests (parsing, stale dropping,
+  reject/error, absurd-welcome refusal), a two-client socket
+  integration test (same world after baseline, dig propagation,
+  out-of-reach reject, held movement, full-server refusal), and
+  two real windows on one server under a virtual display, where
+  a dig in one window appeared in the other. Next slices:
+  remote-player sprites, own-movement prediction, inventory
+  sync.
+- v0.14 added the headless authoritative server; v0.13 the
+  multiplayer design and protocol core.
+
 ## What is in v0.14
 
 - Multiplayer phase 1 (closes #21): `crates/server` is a headless
@@ -76,8 +125,8 @@ can walk past. Your pickaxe tier is saved with the game.
   touching the world; input is capped at one applied input per
   player per tick. Bot clients in `crates/server/tests/bot.rs` join,
   dig, place, walk two chunks away and verify delta isolation over
-  real sockets. No graphical client net mode or persistence yet
-  (phases 2 and 4 in docs/MULTIPLAYER.md).
+  real sockets. (Graphical client net mode landed in v0.15;
+  persistence is phase 4 in docs/MULTIPLAYER.md.)
 - v0.13 added the multiplayer design and protocol core; v0.12 pinned
   worldgen/lighting checksums in CI.
 
@@ -170,7 +219,10 @@ atlas caching, like real play does.
 crates/core   deterministic simulation: worldgen, tiles, physics, liquids,
               lighting, enemies, inventory, save/load, software renderer,
               multiplayer protocol primitives (net: chunks + tile deltas)
-crates/game   window + input client over the core
+crates/game   window + input client over the core (single-player
+              and net mode shell)
+crates/client net client logic: connect, baseline, apply deltas
+              (phase 2), testable without a display
 crates/server headless authoritative multiplayer server (phase 1)
 ```
 
@@ -180,15 +232,18 @@ can verify every system headlessly. Run the tests:
 ```sh
 cargo test -p undermere-core
 cargo test -p undermere-server   # bot clients over real sockets
+cargo test -p undermere-client   # two net clients, dig propagation
 cargo run --release -p undermere-server -- --port 7777 --seed 7
+cargo run --release -p undermere -- --connect 127.0.0.1:7777 --name ada
 cargo run --release -p undermere-core --example bench
 cargo run -p undermere-core --example demo_frames -- frames
 ```
 
 ## Roadmap
 
-- Multiplayer: design + protocol core v0.13, headless server v0.14
-  (docs/MULTIPLAYER.md); next is client net mode, then 100-player worlds
+- Multiplayer: design + protocol core v0.13, headless server v0.14,
+  client net mode v0.15 (docs/MULTIPLAYER.md); next is remote
+  players + prediction + inventory sync, then 100-player worlds
 - Mod API: data-driven tiles/items/enemies plus scripting
 - Crafting tiers, tools and armor, bosses, biomes, weather
 - Larger world sizes (4800x1200 already generates in ~0.53s; see Benchmarks)

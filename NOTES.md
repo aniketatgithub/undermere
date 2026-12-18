@@ -196,3 +196,28 @@ version refusal). CI runs server tests. Run: cargo run
 Open: #11-15 visual-qa. Next: client net mode (phase 2) or
 visual-qa #11 trees. NOTE: check open PRs/claims before
 shipping queue items (duskswarm lesson this run).
+
+## v0.15.0 client net mode (2026-12-17, closes #22)
+crates/client (undermere-client, deps core+server protocol
+helpers): ConnectOptions --connect/--name + UNDERMERE_CONNECT/
+UNDERMERE_NAME env, unknown flags error; NetClient connect blocks
+for welcome (error frame = clean connect error w/ server msg),
+generates baseline Game from seed/dims (caps 8192 dim / 16M cells,
+spawn validated), nonblocking poll applies deltas via
+apply_delta_to_world dropping stale tick per chunk (equal
+applies), position authoritative (velocity derived for walk
+anim), relight on change + every 30 ticks, reject/error events,
+held-intent send w/ bounded out buffer. ClientState socket-free
+for unit tests. Game main: run_net shell (poll, hotbar local,
+send move/dig/place-selected, render authoritative, reject
+flash in title, error print+exit); SP path untouched except arg
+dispatch. Not synced: remote players, inventory/hp (hotbar =
+starting mirror), wall/attack/craft intent, prediction.
+Evidence: 6 unit + 2 socket integration tests (two clients same
+tiles/walls, dig propagates A->B, reject code, movement, full
+server refusal); Xvfb two real windows same world + synthetic
+dig in one appeared in other (docs/multiplayer-two-clients.png);
+bad address exits 1 with message. CI adds client tests.
+45 core + 3 server + 8 client tests, clippy/fmt clean.
+Next: remote players + prediction + inventory sync (#23),
+or visual-qa #11 trees.

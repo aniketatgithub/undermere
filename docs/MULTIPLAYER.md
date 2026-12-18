@@ -1,12 +1,17 @@
 # Multiplayer design
 
-Status: phase 1 shipped (v0.14.0, closes #21): `crates/server` is a
-headless authoritative server over TCP with length-prefixed frames,
-join handshake, chunk subscription with baseline deltas, a fixed
-60 Hz tick and per-tick delta broadcast, proven by bot clients in
-`crates/server/tests/bot.rs`. The design below (v0.13.0, closes #3)
-remains the contract later phases build against. Target: 100-player
-worlds on one self-hosted server.
+Status: phase 2 dumb client shipped (v0.15.0, closes #22):
+`crates/client` connects (`--connect host:port [--name NAME]` or
+env), generates the baseline from the welcome, applies baseline
+and per-tick deltas dropping stale ticks per chunk, sends held
+intent, and renders the authoritative world; the graphical client
+is a thin shell over it. Phase 1 (v0.14.0, closes #21) is the
+headless authoritative server in `crates/server`. Remaining
+phase 2 slices: own-movement prediction and remote-player
+interpolation (the server sends no other players yet). The
+design below (v0.13.0, closes #3) remains the contract later
+phases build against. Target: 100-player worlds on one
+self-hosted server.
 
 Undermere is an original game. It is not affiliated with any other
 dig-and-build title, and nothing in this design copies another game's
@@ -273,6 +278,9 @@ goal is that cheating cannot change the world or other players' state.
   generates the baseline world locally, applies deltas, predicts own
   movement, interpolates remote players. `Game`'s player fields factor
   into `PlayerState` here; single-player runs the same path in-process.
+  (v0.15.0 shipped the dumb-client slice: connect/baseline/deltas/
+  held intent/authoritative render, closes #22. Prediction, remote
+  players and the `PlayerState` factoring remain.)
 - Phase 3: shared entities. Enemies, drops, damage, and death become
   server-simulated and snapshot-synced; spawn rules account for multiple
   players; water/sand stepping is scoped to subscribed regions.

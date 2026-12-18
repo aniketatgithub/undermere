@@ -1,8 +1,19 @@
 //! Undermere client: window + input over the deterministic core simulation.
 //! Rendering uses the core software renderer, so what you see in game is
 //! exactly what the headless demo and tests render.
+//!
+//! Single-player by default (`cargo run -p undermere -- [seed]`).
+//! With `--connect host:port [--name NAME]` (or the
+//! `UNDERMERE_CONNECT`/`UNDERMERE_NAME` environment) the same
+//! window becomes a net client: it joins an `undermere-server`,
+//! generates the baseline world locally, applies the server's
+//! chunk deltas, sends held input intent, and renders the
+//! authoritative world. All socket/state logic lives in
+//! `undermere-client` so it is testable without a display; this
+//! file only samples input and draws.
 
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use undermere_client::{net_input_from, ConnectOptions, NetClient};
 use undermere_core::{craft_panel_contains, craft_row_at, render_rgb, Game, Input};
 
 const VIEW_W: usize = 64;
@@ -10,8 +21,20 @@ const VIEW_H: usize = 36;
 const PX: usize = 20;
 
 fn main() {
-    let seed: u64 = std::env::args()
-        .nth(1)
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match ConnectOptions::from_args_and_env(&args) {
+        Ok(Some(options)) => {
+            run_net(options);
+            return;
+        }
+        Ok(None) => {}
+        Err(message) => {
+            eprintln!("undermere: {message}");
+            std::process::exit(2);
+        }
+    }
+    let seed: u64 = args
+        .first()
         .and_then(|s| s.parse().ok())
         .unwrap_or(20261216);
     let mut game = Game::new(seed, 2400, 600);
@@ -202,6 +225,132 @@ fn main() {
             0.0
         };
         let rgb = render_rgb(&game, cam_x + sh_x, cam_y + sh_y, VIEW_W, VIEW_H, PX);
+        for (i, px) in buffer.iter_mut().enumerate() {
+            let o = i * 3;
+            *px = ((rgb[o] as u32) << 16) | ((rgb[o + 1] as u32) << 8) | rgb[o + 2] as u32;
+        }
+        window
+            .update_with_buffer(&buffer, VIEW_W * PX, VIEW_H * PX)
+            .expect("draw");
+    }
+}
+
+/// Net mode: join a server and render its authoritative world.
+/// The loop is deliberately the single-player loop's shape (sample
+/// input, advance, render) with two substitutions: polling the
+/// server replaces stepping the local sim, and the sampled intent
+/// is sent to the server instead of applied locally. Movement
+/// prediction and remote players are later slices; what renders
+/// here is exactly what the server sent.
+fn run_net(options: ConnectOptions) {
+    let mut client = match NetClient::connect(&options.addr, &options.name) {
+        Ok(client) => client,
+        Err(e) => {
+            eprintln!(
+                "undermere: could not join {} as {}: {e}",
+                options.addr, options.name
+            );
+            std::process::exit(1);
+        }
+    };
+    let base_title = format!(
+        "Undermere - connected to {} as {} (player {}), A/D move, Space jump, LMB dig, RMB place selected, 1-0 hotbar, Esc quit",
+        options.addr, options.name, client.state.player_id
+    );
+    let mut window = Window::new(
+        &base_title,
+        VIEW_W * PX,
+        VIEW_H * PX,
+        WindowOptions::default(),
+    )
+    .expect("create window");
+    window.set_target_fps(60);
+    let mut buffer = vec![0u32; VIEW_W * PX * VIEW_H * PX];
+    let (mut cam_x, mut cam_y) = {
+        let (pcx, pcy) = client.state.game.player.center();
+        (pcx - VIEW_W as f32 / 2.0, pcy - VIEW_H as f32 / 2.0 - 2.5)
+    };
+    // Frames left showing a reject in the title before restoring it.
+    let mut reject_flash = 0u32;
+    while window.is_open() && !window.is_key_down(Key::Escape) {
+        let events = client.poll();
+        if let Some(error) = events.error {
+            eprintln!("undermere: {error}");
+            return;
+        }
+        if let Some(&reason) = events.rejects.last() {
+            let why = match reason {
+                undermere_client::reject::OUT_OF_REACH => "out of reach",
+                undermere_client::reject::INVALID_TARGET => "cannot dig/place there",
+                undermere_client::reject::NO_INVENTORY => "not in inventory",
+                _ => "refused by server",
+            };
+            window.set_title(&format!("Undermere - {why}"));
+            reject_flash = 90;
+        } else if reject_flash > 0 {
+            reject_flash -= 1;
+            if reject_flash == 0 {
+                window.set_title(&base_title);
+            }
+        }
+
+        let game = &mut client.state.game;
+        for (i, key) in [
+            Key::Key1,
+            Key::Key2,
+            Key::Key3,
+            Key::Key4,
+            Key::Key5,
+            Key::Key6,
+            Key::Key7,
+            Key::Key8,
+            Key::Key9,
+            Key::Key0,
+        ]
+        .iter()
+        .enumerate()
+        {
+            if window.is_key_pressed(*key, minifb::KeyRepeat::No) {
+                game.inventory.selected = i;
+            }
+        }
+        if let Some((_, sy)) = window.get_scroll_wheel() {
+            if sy > 0.0 {
+                game.inventory.selected = (game.inventory.selected + 9) % 10;
+            } else if sy < 0.0 {
+                game.inventory.selected = (game.inventory.selected + 1) % 10;
+            }
+        }
+        let (pcx0, pcy0) = game.player.center();
+        let target_x = pcx0 + game.player.vx * 0.35 - VIEW_W as f32 / 2.0;
+        let target_y = pcy0 + game.player.vy * 0.12 - VIEW_H as f32 / 2.0 - 2.5;
+        cam_x += (target_x - cam_x) * 0.12;
+        cam_y += (target_y - cam_y) * 0.10;
+        let (mx, my) = window.get_mouse_pos(MouseMode::Clamp).unwrap_or((0.0, 0.0));
+        let mouse_wx = cam_x + mx / PX as f32;
+        let mouse_wy = cam_y + my / PX as f32;
+        let input = Input {
+            left: window.is_key_down(Key::A) || window.is_key_down(Key::Left),
+            right: window.is_key_down(Key::D) || window.is_key_down(Key::Right),
+            jump: window.is_key_down(Key::Space) || window.is_key_down(Key::W),
+            dig: if window.get_mouse_down(MouseButton::Left) {
+                Some((mouse_wx.floor() as i32, mouse_wy.floor() as i32))
+            } else {
+                None
+            },
+            place: if window.get_mouse_down(MouseButton::Right) {
+                Some((mouse_wx.floor() as i32, mouse_wy.floor() as i32))
+            } else {
+                None
+            },
+            // Wall placement, attack and crafting have no wire
+            // form in the phase 1 protocol yet.
+            ..Default::default()
+        };
+        let selected = game.inventory.slots[game.inventory.selected].map(|(tile, _)| tile);
+        client.send_input(&net_input_from(&input, selected));
+
+        let rgb = render_rgb(&client.state.game, cam_x, cam_y, VIEW_W, VIEW_H, PX);
         for (i, px) in buffer.iter_mut().enumerate() {
             let o = i * 3;
             *px = ((rgb[o] as u32) << 16) | ((rgb[o + 1] as u32) << 8) | rgb[o + 2] as u32;

@@ -1,5 +1,47 @@
 # Changelog
 
+## 0.15.0 - 2026-12-17
+- Multiplayer phase 2: client net mode (closes #22). New
+  `crates/client` (`undermere-client`) owns the testable half:
+  `--connect host:port [--name NAME]` flags with
+  `UNDERMERE_CONNECT`/`UNDERMERE_NAME` env fallbacks (unknown
+  flags are an error, never silent single-player), the TCP join
+  handshake reusing the server crate's protocol helpers, baseline
+  world generation from the welcome seed/dimensions (absurd
+  dimensions/spawn refused instead of generating unbounded
+  worlds), baseline and per-tick ChunkDelta application via
+  `net::apply_delta_to_world` with stale ticks dropped per chunk
+  (equal ticks apply, so resubscribe baselines are safe),
+  authoritative own-position tracking (velocity derived from
+  consecutive positions for the walk cycle; display state only),
+  regional relight on tile change and as the server tick
+  advances, and reject/error frames surfaced as events instead
+  of panics. A refused join returns the server's message as the
+  connect error.
+- The graphical client gains a net mode shell over that crate:
+  poll each frame, send held move/dig/place intent (place uses
+  the selected hotbar tile), render the authoritative world with
+  the existing core renderer, flash reject reasons in the window
+  title, print server errors and exit cleanly. Single-player is
+  unchanged; the core stays deterministic and zero-dependency.
+  Not yet: remote-player sprites (server sends no other players
+  yet), own-movement prediction, inventory/health sync (hotbar
+  is the local starting mirror), wall/attack/craft intents (no
+  wire form yet).
+- Evidence: 6 new client unit tests (flag/env parsing, intent
+  conversion, baseline + stale dropping, position/reject/error
+  handling, absurd welcome + invalid delta refusal, frame
+  draining) and 2 socket integration tests (two clients end up
+  with identical tiles/walls after baseline, a held dig by one
+  clears the cell in the other, out-of-reach dig is rejected
+  with its reason code, held movement moves the authoritative
+  position, a full server refuses the second join cleanly).
+  Also verified with two real graphical windows on one server
+  under a virtual display: both rendered the same world and a
+  dig in one appeared in the other
+  (docs/multiplayer-two-clients.png). CI now runs the client
+  tests too. 45 core + 3 server tests unchanged and green.
+
 ## 0.14.0 - 2026-12-17
 - Multiplayer phase 1: headless server crate (closes #21).
   `crates/server` (`undermere-server`) owns the one true world plus

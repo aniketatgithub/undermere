@@ -531,19 +531,28 @@ dependencies = [
 
 [[package]]
 name = "undermere"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "minifb",
+ "undermere-client",
  "undermere-core",
 ]
 
 [[package]]
+name = "undermere-client"
+version = "0.15.0"
+dependencies = [
+ "undermere-core",
+ "undermere-server",
+]
+
+[[package]]
 name = "undermere-core"
-version = "0.14.0"
+version = "0.15.0"
 
 [[package]]
 name = "undermere-server"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "undermere-core",
 ]

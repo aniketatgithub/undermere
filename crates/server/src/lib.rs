@@ -34,11 +34,13 @@
 //! - `0x83` reject: reason byte for a refused dig/place intent
 //! - `0x84` position: server tick (u64), own body x/y (f32), sent
 //!   every tick so clients (and bot tests) can see authoritative
-//!   movement; entity snapshots for other players are phase 2
+//!   movement; entity snapshots for other players are a later
+//!   slice (the v0.15 client renders own position only)
 //! - `0x7f` error: code byte plus message, then the server closes
 //!
-//! Not yet (later phases): graphical client net mode, enemies/drops
-//! sync, persistence, passwords. Digging gives the tile straight to
+//! Not yet (later phases): remote-player/enemies/drops sync,
+//! persistence, passwords. (Graphical client net mode shipped in
+//! v0.15, `crates/client`.) Digging gives the tile straight to
 //! the digger's inventory instead of spawning a drop entity, and
 //! leaves always drop; both simplify until drops are synced.
 
