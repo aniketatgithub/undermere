@@ -1,3 +1,5 @@
+> **Archived 2026-12-17.** This project is no longer maintained. Focus has moved to agent safety tooling: [txguard](https://github.com/aniketatgithub/txguard) and [IDORacle](https://github.com/aniketatgithub/idoracle). The code remains available read-only under its license.
+
 # Undermere
 
 **Dig deep. Build anything. A 2D sandbox world that is yours to reshape, written in Rust.**
